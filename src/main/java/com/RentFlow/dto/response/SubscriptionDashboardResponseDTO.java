@@ -20,7 +20,7 @@ public class SubscriptionDashboardResponseDTO {
 
     private LocalDateTime startDate;
     private LocalDateTime endDate;
-    private LocalDateTime renewalDate;
+    private LocalDate renewalDate;
 
     private Boolean autoRenew;
 
@@ -99,12 +99,12 @@ public class SubscriptionDashboardResponseDTO {
         this.endDate = localDateTime;
     }
 
-    public LocalDateTime getRenewalDate() {
+    public LocalDate getRenewalDate() {
         return renewalDate;
     }
 
-    public void setRenewalDate(LocalDateTime localDateTime) {
-        this.renewalDate = localDateTime;
+    public void setRenewalDate(LocalDate renewalDate) {
+        this.renewalDate = renewalDate;
     }
 
     public Boolean getAutoRenew() {

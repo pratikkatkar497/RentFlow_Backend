@@ -1,4 +1,3 @@
-
 package com.RentFlow.controller;
 
 import org.springframework.http.ResponseEntity;
@@ -24,6 +23,14 @@ public class AdminDashboardController {
                 adminDashboardService;
     }
 
+    /*
+     * Platform-level dashboard.
+     *
+     * This endpoint is protected by SecurityConfig and is
+     * available only to SUPER_ADMIN.
+     *
+     * It does NOT use the logged-in user's organization.
+     */
     @GetMapping
     public ResponseEntity<
             ApiResponse<AdminDashboardResponseDTO>>
@@ -42,4 +49,3 @@ public class AdminDashboardController {
         );
     }
 }
-

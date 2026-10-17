@@ -4,52 +4,44 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import javax.validation.constraints.DecimalMin;
-import javax.validation.constraints.Future;
 import javax.validation.constraints.NotNull;
 import javax.validation.constraints.Positive;
 
 public class CreateLeaseRequestDTO {
 
-    @NotNull(message = "Property ID is required")
-    @Positive(message = "Property ID must be positive")
-    private Long propertyId;
+    @NotNull(message = "Unit Id is required")
+    @Positive(message = "Unit Id must be greater than 0")
+    private Long unitId;
 
-    @NotNull(message = "Tenant ID is required")
-    @Positive(message = "Tenant ID must be positive")
+    @NotNull(message = "Tenant Id is required")
+    @Positive(message = "Tenant Id must be greater than 0")
     private Long tenantId;
 
     @NotNull(message = "Monthly rent is required")
-    @DecimalMin(
-        value = "0.0",
-        inclusive = false,
-        message = "Monthly rent must be greater than 0"
-    )
+    @DecimalMin(value = "0.0", inclusive = false,
+            message = "Monthly rent must be greater than 0")
     private BigDecimal monthlyRent;
 
     @NotNull(message = "Security deposit is required")
-    @DecimalMin(
-        value = "0.0",
-        inclusive = false,
-        message = "Security deposit must be greater than 0"
-    )
+    @DecimalMin(value = "0.0", inclusive = true,
+            message = "Security deposit cannot be negative")
     private BigDecimal securityDeposit;
 
     @NotNull(message = "Start date is required")
     private LocalDate startDate;
 
     @NotNull(message = "End date is required")
-    @Future(message = "End date must be in the future")
     private LocalDate endDate;
 
     public CreateLeaseRequestDTO() {
     }
 
-    public Long getPropertyId() {
-        return propertyId;
+    public Long getUnitId() {
+        return unitId;
     }
 
-    public void setPropertyId(Long propertyId) {
-        this.propertyId = propertyId;
+    public void setUnitId(Long unitId) {
+        this.unitId = unitId;
     }
 
     public Long getTenantId() {
@@ -92,4 +84,3 @@ public class CreateLeaseRequestDTO {
         this.endDate = endDate;
     }
 }
-

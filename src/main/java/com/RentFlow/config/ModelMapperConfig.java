@@ -1,11 +1,13 @@
+
 package com.RentFlow.config;
 
 import org.modelmapper.ModelMapper;
-import org.modelmapper.convention.MatchingStrategies;
+import org.modelmapper.TypeMap;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.RentFlow.dto.response.PropertyResponseDTO;
+import com.RentFlow.entity.Property;
 
 @Configuration
 public class ModelMapperConfig {
@@ -15,27 +17,19 @@ public class ModelMapperConfig {
 
         ModelMapper modelMapper = new ModelMapper();
 
+        // Ignore ambiguous implicit mappings instead of failing
+        // during application startup.
         modelMapper.getConfiguration()
-                .setMatchingStrategy(
-                        MatchingStrategies.STRICT);
+                .setAmbiguityIgnored(true);
 
-        /*
-         * Property → PropertyResponseDTO
-         *
-         * ownerId and ownerName are calculated manually
-         * in the service layer because they come from
-         * Property → User.
-         */
-        modelMapper.createTypeMap(
-                com.RentFlow.entity.Property.class,
-                PropertyResponseDTO.class
-        ).addMappings(mapper -> {
+        TypeMap<Property, PropertyResponseDTO> propertyTypeMap =
+                modelMapper.createTypeMap(
+                        Property.class,
+                        PropertyResponseDTO.class);
 
-            mapper.skip(
-                    PropertyResponseDTO::setOwnerId);
-
-            mapper.skip(
-                    PropertyResponseDTO::setOwnerName);
+        propertyTypeMap.addMappings(mapper -> {
+            mapper.skip(PropertyResponseDTO::setOwnerName);
+            mapper.skip(PropertyResponseDTO::setOwnerId);
         });
 
         return modelMapper;

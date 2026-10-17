@@ -57,14 +57,39 @@ public class Tenant extends BaseEntity {
     @Column(nullable = false)
     private TenantStatus status;
 
+    /*
+     * LEGACY / TRANSITION FIELD
+     *
+     * Keep this temporarily because existing Tenant, Lease,
+     * Payment and Maintenance functionality still uses Property.
+     *
+     * This will be removed after the complete Unit migration.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "property_id", nullable = false)
     private Property property;
 
     /*
+     * New rental-unit relationship.
+     *
+     * A tenant belongs to a specific physical Unit.
+     *
+     * Unit -> Property
+     * Tenant -> Unit
+     *
+     * nullable = true temporarily because existing tenant records
+     * do not have a unit_id yet.
+     *
+     * After existing data is migrated, this will become nullable=false.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "unit_id")
+    private Unit unit;
+
+    /*
      * Login account associated with this tenant.
      *
-     * One Tenant = One User account
+     * One Tenant = One User account.
      */
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", unique = true)
@@ -183,6 +208,14 @@ public class Tenant extends BaseEntity {
 
     public void setProperty(Property property) {
         this.property = property;
+    }
+
+    public Unit getUnit() {
+        return unit;
+    }
+
+    public void setUnit(Unit unit) {
+        this.unit = unit;
     }
 
     public User getUser() {

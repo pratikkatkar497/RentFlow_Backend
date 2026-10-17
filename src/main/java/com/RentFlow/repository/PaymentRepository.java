@@ -4,9 +4,15 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
+import javax.persistence.LockModeType;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.RentFlow.entity.Lease;
 import com.RentFlow.entity.Payment;
@@ -15,79 +21,108 @@ import com.RentFlow.entity.User;
 import com.RentFlow.enums.PaymentStatus;
 
 public interface PaymentRepository
-        extends JpaRepository<Payment, Long> {
+        extends JpaRepository<Payment, Long>,
+                JpaSpecificationExecutor<Payment> {
+	
+	List<Payment> findByLease_Unit_Property_Owner(
+	        User owner);
 
     List<Payment> findByLease(Lease lease);
-    
-    long countByStatus(PaymentStatus status);
+
+    Page<Payment> findByLease(
+            Lease lease,
+            Pageable pageable);
+
+    List<Payment> findByStatus(
+            PaymentStatus status);
+
+    Page<Payment> findByStatus(
+            PaymentStatus status,
+            Pageable pageable);
 
     List<Payment> findByLeaseAndStatus(
             Lease lease,
             PaymentStatus status);
-    
-    
 
-    Optional<Payment> findByIdAndLease(
-            Long id,
-            Lease lease);
+    Optional<Payment> findFirstByLeaseAndStatusOrderByDueDateAsc(
+            Lease lease,
+            PaymentStatus status);
 
     boolean existsByLeaseAndDueDate(
             Lease lease,
             LocalDate dueDate);
 
+    List<Payment> findByDueDateBefore(
+            LocalDate date);
+
+    List<Payment> findByDueDateLessThanEqual(
+            LocalDate date);
+
     List<Payment> findByStatusAndDueDateBefore(
             PaymentStatus status,
             LocalDate date);
 
-    List<Payment> findByLeasePropertyOwnerAndStatus(
-            User owner,
-            PaymentStatus status);
+    List<Payment> findByStatusAndDueDateLessThanEqual(
+            PaymentStatus status,
+            LocalDate date);
 
-    List<Payment> findByLeasePropertyOwner(
-            User owner);
-
-    List<Payment> findByLeaseTenantOrderByDueDateAsc(
+    List<Payment> findByLeaseTenant(
             Tenant tenant);
-
-    List<Payment> findByLeaseTenantOrderByDueDateDesc(
-            Tenant tenant);
-
-    Optional<Payment> findByIdAndLeaseTenant(
-            Long paymentId,
-            Tenant tenant);
-
-    Optional<Payment>
-    findFirstByLeaseAndStatusInAndDueDateGreaterThanEqualOrderByDueDateAsc(
-            Lease lease,
-            List<PaymentStatus> statuses,
-            LocalDate dueDate);
-
-
-    // =========================================================
-    // OWNER PAGINATION
-    // =========================================================
-
-    Page<Payment> findByLeasePropertyOwner(
-            User owner,
-            Pageable pageable);
-
-
-    // =========================================================
-    // TENANT PAGINATION
-    // =========================================================
 
     Page<Payment> findByLeaseTenant(
             Tenant tenant,
             Pageable pageable);
+
+    List<Payment> findByLeaseTenantAndStatus(
+            Tenant tenant,
+            PaymentStatus status);
 
     Page<Payment> findByLeaseTenantAndStatus(
             Tenant tenant,
             PaymentStatus status,
             Pageable pageable);
 
-	Page<Payment> findByLeasePropertyOwnerAndStatus(User currentUser, PaymentStatus status, Pageable pageable);
+    Optional<Payment> findByIdAndLeaseTenant(
+            Long paymentId,
+            Tenant tenant);
 
-	List<Payment> findByLeaseOrderByDueDateAsc(Lease lease);
-    
-    
+    Optional<Payment> findByTransactionReference(
+            String transactionReference);
+
+    boolean existsByTransactionReference(
+            String transactionReference);
+
+    long countByStatus(
+            PaymentStatus status);
+
+    long countByLease(
+            Lease lease);
+
+    long countByLeaseTenant(
+            Tenant tenant);
+
+    /*
+     * =========================================================
+     * CONCURRENCY PROTECTION
+     * =========================================================
+     *
+     * Locks the selected payment row for writing.
+     *
+     * Example:
+     *
+     * Request A -> reads payment 10 -> obtains lock
+     * Request B -> tries payment 10 -> waits
+     *
+     * Request A -> marks PAID -> commits
+     *
+     * Request B -> continues and sees PAID
+     *           -> rejected
+     *
+     * This prevents two simultaneous requests from processing
+     * the same payment as if both were still PENDING.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Payment p WHERE p.id = :paymentId")
+    Optional<Payment> findByIdForUpdate(
+            @Param("paymentId") Long paymentId);
 }

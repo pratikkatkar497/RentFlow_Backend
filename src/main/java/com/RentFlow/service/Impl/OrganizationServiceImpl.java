@@ -10,6 +10,7 @@ import com.RentFlow.dto.request.OrganizationRequestDTO;
 import com.RentFlow.dto.response.OrganizationResponseDTO;
 import com.RentFlow.entity.Organization;
 import com.RentFlow.entity.User;
+import com.RentFlow.enums.OrganizationStatus;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.exception.BusinessException;
 import com.RentFlow.exception.ResourceNotFoundException;
@@ -18,54 +19,67 @@ import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.OrganizationService;
 
 @Service
-public class OrganizationServiceImpl implements OrganizationService {
+@Transactional
+public class OrganizationServiceImpl
+        implements OrganizationService {
 
-    private final OrganizationRepository organizationRepository;
+    private final OrganizationRepository
+            organizationRepository;
 
-    private final UserRepository userRepository;
+    private final UserRepository
+            userRepository;
 
     public OrganizationServiceImpl(
             OrganizationRepository organizationRepository,
             UserRepository userRepository) {
 
-        this.organizationRepository = organizationRepository;
-        this.userRepository = userRepository;
+        this.organizationRepository =
+                organizationRepository;
+
+        this.userRepository =
+                userRepository;
     }
 
-    // =========================================================
-    // CREATE ORGANIZATION
-    // =========================================================
-
     @Override
-    @Transactional
     public OrganizationResponseDTO createOrganization(
             OrganizationRequestDTO request) {
 
-        if (organizationRepository.existsBySlug(request.getSlug())) {
+        String slug =
+                request.getSlug()
+                        .trim()
+                        .toLowerCase();
+
+        if (organizationRepository
+                .existsBySlug(slug)) {
 
             throw new BusinessException(
                     "Organization slug already exists: "
-                            + request.getSlug()
-            );
+                            + slug);
         }
 
         Organization organization =
                 new Organization();
 
-        organization.setName(request.getName());
-        organization.setDescription(request.getDescription());
-        organization.setSlug(request.getSlug());
-        organization.setActive(true);
+        organization.setName(
+                request.getName()
+                        .trim());
+
+        organization.setDescription(
+                request.getDescription());
+
+        organization.setSlug(
+                slug);
+
+        organization.setStatus(
+                OrganizationStatus.ACTIVE);
 
         Organization savedOrganization =
-                organizationRepository.save(organization);
+                organizationRepository.save(
+                        organization);
 
-        return mapToResponse(savedOrganization);
+        return mapToResponse(
+                savedOrganization);
     }
-
-    // =========================================================
-    // GET ORGANIZATION BY ID
-    // =========================================================
 
     @Override
     @Transactional(readOnly = true)
@@ -73,25 +87,21 @@ public class OrganizationServiceImpl implements OrganizationService {
             Long id) {
 
         Organization organization =
-                organizationRepository.findById(id)
+                organizationRepository
+                        .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Organization not found with id: "
-                                                + id
-                                )
-                        );
+                                                + id));
 
-        return mapToResponse(organization);
+        return mapToResponse(
+                organization);
     }
-
-    // =========================================================
-    // GET ALL ORGANIZATIONS
-    // Includes ACTIVE + INACTIVE
-    // =========================================================
 
     @Override
     @Transactional(readOnly = true)
-    public List<OrganizationResponseDTO> getAllOrganizations() {
+    public List<OrganizationResponseDTO>
+            getAllOrganizations() {
 
         return organizationRepository
                 .findAllByOrderByIdDesc()
@@ -100,198 +110,170 @@ public class OrganizationServiceImpl implements OrganizationService {
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // GET ACTIVE ORGANIZATIONS ONLY
-    // =========================================================
-
     @Override
     @Transactional(readOnly = true)
     public List<OrganizationResponseDTO>
             getAllActiveOrganizations() {
 
         return organizationRepository
-                .findByActiveTrue()
+                .findByStatus(
+                        OrganizationStatus.ACTIVE)
                 .stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // UPDATE ORGANIZATION
-    // =========================================================
-
     @Override
-    @Transactional
     public OrganizationResponseDTO updateOrganization(
             Long id,
             OrganizationRequestDTO request) {
 
         Organization organization =
-                organizationRepository.findById(id)
+                organizationRepository
+                        .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Organization not found with id: "
-                                                + id
-                                )
-                        );
+                                                + id));
 
         /*
-         * Slug should remain stable after organization creation.
-         * We only update name and description.
+         * Slug is intentionally immutable.
          */
-
-        organization.setName(request.getName());
+        organization.setName(
+                request.getName()
+                        .trim());
 
         organization.setDescription(
-                request.getDescription()
-        );
+                request.getDescription());
 
         Organization updatedOrganization =
-                organizationRepository.save(organization);
+                organizationRepository.save(
+                        organization);
 
-        return mapToResponse(updatedOrganization);
+        return mapToResponse(
+                updatedOrganization);
     }
 
-    // =========================================================
-    // DEACTIVATE ORGANIZATION
-    // =========================================================
-
     @Override
-    @Transactional
-    public void deactivateOrganization(Long id) {
+    public void deactivateOrganization(
+            Long id) {
 
         Organization organization =
-                organizationRepository.findById(id)
+                organizationRepository
+                        .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Organization not found with id: "
-                                                + id
-                                )
-                        );
+                                                + id));
 
-        if (Boolean.FALSE.equals(
-                organization.getActive())) {
+        if (organization.getStatus()
+                == OrganizationStatus.SUSPENDED) {
 
             throw new BusinessException(
-                    "Organization is already inactive"
-            );
+                    "Organization is already suspended");
         }
 
-        organization.setActive(false);
+        if (organization.getStatus()
+                == OrganizationStatus.CLOSED) {
 
-        organizationRepository.save(organization);
+            throw new BusinessException(
+                    "Closed organization cannot be suspended");
+        }
+
+        organization.setStatus(
+                OrganizationStatus.SUSPENDED);
+
+        organizationRepository.save(
+                organization);
     }
 
-    // =========================================================
-    // ACTIVATE ORGANIZATION
-    // =========================================================
-
     @Override
-    @Transactional
-    public void activateOrganization(Long id) {
+    public void activateOrganization(
+            Long id) {
 
         Organization organization =
-                organizationRepository.findById(id)
+                organizationRepository
+                        .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Organization not found with id: "
-                                                + id
-                                )
-                        );
+                                                + id));
 
-        if (Boolean.TRUE.equals(
-                organization.getActive())) {
+        if (organization.getStatus()
+                == OrganizationStatus.ACTIVE) {
 
             throw new BusinessException(
-                    "Organization is already active"
-            );
+                    "Organization is already active");
         }
 
-        organization.setActive(true);
+        if (organization.getStatus()
+                == OrganizationStatus.CLOSED) {
 
-        organizationRepository.save(organization);
-    }
-
-    // =========================================================
-    // MAP ENTITY → RESPONSE DTO
-    // =========================================================
-
-    private OrganizationResponseDTO mapToResponse(
-            Organization organization) {
-
-        OrganizationResponseDTO response =
-                new OrganizationResponseDTO();
-
-        // Organization details
-        response.setId(organization.getId());
-        response.setName(organization.getName());
-        response.setDescription(organization.getDescription());
-        response.setSlug(organization.getSlug());
-        response.setActive(organization.getActive());
-        response.setCreatedAt(organization.getCreatedAt());
-        response.setUpdatedAt(organization.getUpdatedAt());
-
-        // Primary Owner
-        User owner = organization.getOwner();
-
-        if (owner != null) {
-
-            response.setOwnerId(owner.getId());
-
-            response.setOwnerName(
-                    owner.getFirstName()
-                            + " "
-                            + owner.getLastName()
-            );
-
-            response.setOwnerEmail(
-                    owner.getEmail()
-            );
+            throw new BusinessException(
+                    "Closed organization cannot be activated");
         }
 
-        return response;
+        organization.setStatus(
+                OrganizationStatus.ACTIVE);
+
+        organizationRepository.save(
+                organization);
     }
-    
-    
+
     @Override
-    @Transactional
     public void assignOwner(
             Long organizationId,
             Long ownerId) {
 
-        // Find organization
         Organization organization =
-                organizationRepository.findById(organizationId)
+                organizationRepository
+                        .findById(organizationId)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Organization not found with id: "
                                                 + organizationId));
 
-        // Organization must be active
-        if (!Boolean.TRUE.equals(
-                organization.getActive())) {
+        if (organization.getStatus()
+                != OrganizationStatus.ACTIVE) {
 
             throw new BusinessException(
-                    "Cannot assign owner to an inactive organization");
+                    "Cannot assign owner to a non-active organization");
         }
 
-        // Find selected user
+        // =====================================================
+        // Only one primary owner is allowed
+        // =====================================================
+
+        if (organization.getOwner() != null) {
+
+            if (organization.getOwner()
+                    .getId()
+                    .equals(ownerId)) {
+
+                throw new BusinessException(
+                        "This user is already the primary owner");
+            }
+
+            throw new BusinessException(
+                    "Organization already has a primary owner");
+        }
+
         User owner =
-                userRepository.findById(ownerId)
+                userRepository
+                        .findById(ownerId)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Owner not found with id: "
                                                 + ownerId));
 
-        // Must have OWNER role
-        if (owner.getRole() == null ||
-                owner.getRole().getName() != RoleType.OWNER) {
+        if (owner.getRole() == null
+                || owner.getRole().getName()
+                        != RoleType.OWNER) {
 
             throw new BusinessException(
                     "Selected user is not an OWNER");
         }
 
-        // Owner must be enabled
         if (!Boolean.TRUE.equals(
                 owner.getEnabled())) {
 
@@ -299,27 +281,67 @@ public class OrganizationServiceImpl implements OrganizationService {
                     "Cannot assign an inactive owner");
         }
 
-        // Owner must belong to this organization
-        if (owner.getOrganization() == null ||
-                !organization.getId().equals(
-                        owner.getOrganization().getId())) {
+        if (owner.getOrganization() == null
+                || !organization.getId()
+                        .equals(
+                                owner.getOrganization()
+                                        .getId())) {
 
             throw new BusinessException(
                     "Owner does not belong to this organization");
         }
 
-        // Already the primary owner
-        if (organization.getOwner() != null &&
-                organization.getOwner().getId()
-                        .equals(owner.getId())) {
+        organization.setOwner(
+                owner);
 
-            throw new BusinessException(
-                    "This user is already the primary owner");
+        organizationRepository.save(
+                organization);
+    }
+
+    private OrganizationResponseDTO mapToResponse(
+            Organization organization) {
+
+        OrganizationResponseDTO response =
+                new OrganizationResponseDTO();
+
+        response.setId(
+                organization.getId());
+
+        response.setName(
+                organization.getName());
+
+        response.setDescription(
+                organization.getDescription());
+
+        response.setSlug(
+                organization.getSlug());
+
+        response.setStatus(
+                organization.getStatus());
+
+        response.setCreatedAt(
+                organization.getCreatedAt());
+
+        response.setUpdatedAt(
+                organization.getUpdatedAt());
+
+        User owner =
+                organization.getOwner();
+
+        if (owner != null) {
+
+            response.setOwnerId(
+                    owner.getId());
+
+            response.setOwnerName(
+                    owner.getFirstName()
+                            + " "
+                            + owner.getLastName());
+
+            response.setOwnerEmail(
+                    owner.getEmail());
         }
 
-        // Assign / change primary owner
-        organization.setOwner(owner);
-
-        organizationRepository.save(organization);
+        return response;
     }
 }

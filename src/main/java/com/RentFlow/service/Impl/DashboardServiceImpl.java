@@ -7,6 +7,7 @@ import java.util.Optional;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.RentFlow.dto.response.DashboardResponseDTO;
 import com.RentFlow.dto.response.TenantDashboardResponseDTO;
@@ -14,15 +15,18 @@ import com.RentFlow.entity.Lease;
 import com.RentFlow.entity.Payment;
 import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.Unit;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
 import com.RentFlow.enums.PaymentStatus;
+import com.RentFlow.enums.UnitStatus;
 import com.RentFlow.exception.AccessDeniedException;
 import com.RentFlow.exception.ResourceNotFoundException;
 import com.RentFlow.repository.LeaseRepository;
 import com.RentFlow.repository.PaymentRepository;
 import com.RentFlow.repository.PropertyRepository;
 import com.RentFlow.repository.TenantRepository;
+import com.RentFlow.repository.UnitRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.DashboardService;
 
@@ -30,23 +34,31 @@ import com.RentFlow.service.DashboardService;
 public class DashboardServiceImpl implements DashboardService {
 
     private final PropertyRepository propertyRepository;
+
     private final TenantRepository tenantRepository;
+
     private final LeaseRepository leaseRepository;
+
     private final PaymentRepository paymentRepository;
+
     private final UserRepository userRepository;
+
+    private final UnitRepository unitRepository;
 
     public DashboardServiceImpl(
             PropertyRepository propertyRepository,
             TenantRepository tenantRepository,
             LeaseRepository leaseRepository,
             PaymentRepository paymentRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            UnitRepository unitRepository) {
 
         this.propertyRepository = propertyRepository;
         this.tenantRepository = tenantRepository;
         this.leaseRepository = leaseRepository;
         this.paymentRepository = paymentRepository;
         this.userRepository = userRepository;
+        this.unitRepository = unitRepository;
     }
 
     // =========================================================
@@ -80,6 +92,7 @@ public class DashboardServiceImpl implements DashboardService {
     // =========================================================
 
     @Override
+    @Transactional(readOnly = true)
     public DashboardResponseDTO getOwnerDashboard() {
 
         User currentUser = getCurrentUser();
@@ -97,20 +110,23 @@ public class DashboardServiceImpl implements DashboardService {
 
         // -----------------------------------------------------
         // Available / Occupied Properties
+        //
+        // Property is considered occupied when it has
+        // at least one OCCUPIED unit.
         // -----------------------------------------------------
 
         long availableProperties = 0;
+
         long occupiedProperties = 0;
 
         for (Property property : properties) {
 
-            boolean occupied =
-                    leaseRepository
-                            .existsByPropertyAndStatus(
-                                    property,
-                                    LeaseStatus.ACTIVE);
+            long occupiedUnits =
+                    unitRepository.countByPropertyAndStatus(
+                            property,
+                            UnitStatus.OCCUPIED);
 
-            if (occupied) {
+            if (occupiedUnits > 0) {
                 occupiedProperties++;
             } else {
                 availableProperties++;
@@ -135,10 +151,9 @@ public class DashboardServiceImpl implements DashboardService {
         // -----------------------------------------------------
 
         List<Lease> activeLeases =
-                leaseRepository
-                        .findByPropertyOwnerAndStatus(
-                                currentUser,
-                                LeaseStatus.ACTIVE);
+        		leaseRepository.findByUnit_Property_OwnerAndStatus(
+        		        currentUser,
+        		        LeaseStatus.ACTIVE);
 
         long activeLeasesCount =
                 activeLeases.size();
@@ -185,9 +200,8 @@ public class DashboardServiceImpl implements DashboardService {
         // -----------------------------------------------------
 
         List<Payment> payments =
-                paymentRepository
-                        .findByLeasePropertyOwner(
-                                currentUser);
+        		paymentRepository.findByLease_Unit_Property_Owner(
+        		        currentUser);
 
         BigDecimal paidAmount =
                 BigDecimal.ZERO;
@@ -204,24 +218,24 @@ public class DashboardServiceImpl implements DashboardService {
                 continue;
             }
 
-            if (payment.getStatus()
-                    == PaymentStatus.PAID) {
+            if (payment.getStatus() ==
+                    PaymentStatus.PAID) {
 
                 paidAmount =
                         paidAmount.add(
                                 payment.getAmount());
             }
 
-            else if (payment.getStatus()
-                    == PaymentStatus.PENDING) {
+            else if (payment.getStatus() ==
+                    PaymentStatus.PENDING) {
 
                 pendingAmount =
                         pendingAmount.add(
                                 payment.getAmount());
             }
 
-            else if (payment.getStatus()
-                    == PaymentStatus.OVERDUE) {
+            else if (payment.getStatus() ==
+                    PaymentStatus.OVERDUE) {
 
                 overdueAmount =
                         overdueAmount.add(
@@ -277,13 +291,15 @@ public class DashboardServiceImpl implements DashboardService {
     // =========================================================
 
     @Override
+    @Transactional(readOnly = true)
     public TenantDashboardResponseDTO getTenantDashboard() {
 
         User currentUser = getCurrentUser();
 
         Tenant tenant =
                 tenantRepository
-                        .findByEmail(currentUser.getEmail())
+                        .findByEmail(
+                                currentUser.getEmail())
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Tenant profile not found"));
@@ -291,57 +307,94 @@ public class DashboardServiceImpl implements DashboardService {
         TenantDashboardResponseDTO response =
                 new TenantDashboardResponseDTO();
 
-        // Tenant information
-        response.setTenantId(tenant.getId());
+        // -----------------------------------------------------
+        // Tenant Information
+        // -----------------------------------------------------
 
-        String firstName = tenant.getFirstName();
-        String lastName = tenant.getLastName();
+        response.setTenantId(
+                tenant.getId());
+
+        String firstName =
+                tenant.getFirstName();
+
+        String lastName =
+                tenant.getLastName();
 
         String tenantName =
-                ((firstName == null ? "" : firstName) + " "
+                ((firstName == null ? "" : firstName)
+                        + " "
                         + (lastName == null ? "" : lastName))
                         .trim();
 
         response.setTenantName(
-                tenantName.isEmpty() ? "Tenant" : tenantName
-        );
+                tenantName.isEmpty()
+                        ? "Tenant"
+                        : tenantName);
 
-        /*
-         * A tenant may temporarily have no active lease.
-         * The dashboard should still load successfully.
-         */
+        // -----------------------------------------------------
+        // Find Active Lease
+        // -----------------------------------------------------
+
         Optional<Lease> activeLease =
                 leaseRepository.findByTenantAndStatus(
                         tenant,
-                        LeaseStatus.ACTIVE
-                );
+                        LeaseStatus.ACTIVE);
+
+        /*
+         * A tenant may temporarily have no active lease.
+         * Dashboard should still load successfully.
+         */
 
         if (activeLease.isEmpty()) {
             return response;
         }
 
-        Lease lease = activeLease.get();
+        Lease lease =
+                activeLease.get();
 
-        Property property = lease.getProperty();
+        // -----------------------------------------------------
+        // Get Property Through Unit
+        // -----------------------------------------------------
 
-        // Property information
-        if (property != null) {
-            response.setPropertyId(property.getId());
-            response.setPropertyName(property.getPropertyName());
+        Unit unit =
+                lease.getUnit();
+
+        if (unit != null &&
+                unit.getProperty() != null) {
+
+            Property property =
+                    unit.getProperty();
+
+            response.setPropertyId(
+                    property.getId());
+
+            response.setPropertyName(
+                    property.getPropertyName());
         }
 
-        // Lease information
-        response.setLeaseId(lease.getId());
-        response.setLeaseStartDate(lease.getStartDate());
-        response.setLeaseEndDate(lease.getEndDate());
-        response.setMonthlyRent(lease.getMonthlyRent());
+        // -----------------------------------------------------
+        // Lease Information
+        // -----------------------------------------------------
 
-        /*
-         * Find the next unpaid payment.
-         */
+        response.setLeaseId(
+                lease.getId());
+
+        response.setLeaseStartDate(
+                lease.getStartDate());
+
+        response.setLeaseEndDate(
+                lease.getEndDate());
+
+        response.setMonthlyRent(
+                lease.getMonthlyRent());
+
+        // -----------------------------------------------------
+        // Find Next Unpaid Payment
+        // -----------------------------------------------------
+
         List<Payment> payments =
-                paymentRepository
-                        .findByLeaseOrderByDueDateAsc(lease);
+                paymentRepository.findByLease(
+                        lease);
 
         Payment nextPayment = null;
 
@@ -351,27 +404,34 @@ public class DashboardServiceImpl implements DashboardService {
                 continue;
             }
 
-            if (payment.getStatus() == PaymentStatus.PAID) {
+            if (payment.getStatus() ==
+                    PaymentStatus.PAID) {
                 continue;
             }
 
-            nextPayment = payment;
-            break;
+            if (nextPayment == null ||
+                    payment.getDueDate()
+                            .isBefore(
+                                    nextPayment.getDueDate())) {
+
+                nextPayment = payment;
+            }
         }
+
+        // -----------------------------------------------------
+        // Next Payment Information
+        // -----------------------------------------------------
 
         if (nextPayment != null) {
 
             response.setNextDueDate(
-                    nextPayment.getDueDate()
-            );
+                    nextPayment.getDueDate());
 
             response.setNextPaymentAmount(
-                    nextPayment.getAmount()
-            );
+                    nextPayment.getAmount());
 
             response.setNextPaymentStatus(
-                    nextPayment.getStatus().name()
-            );
+                    nextPayment.getStatus().name());
         }
 
         return response;

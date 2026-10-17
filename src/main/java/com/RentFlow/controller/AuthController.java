@@ -2,7 +2,6 @@ package com.RentFlow.controller;
 
 import javax.validation.Valid;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,45 +22,68 @@ import com.RentFlow.service.UserService;
 
 @RestController
 @RequestMapping("/api/auth")
-
 public class AuthController {
 
-	@Autowired
-    private  UserService userService;
-	private final PasswordService passwordService;
-	
-	public AuthController(
-	        PasswordService passwordService) {
-	    this.passwordService = passwordService;
-	}
+    private final UserService userService;
+
+    private final PasswordService passwordService;
+
+    public AuthController(
+            UserService userService,
+            PasswordService passwordService) {
+
+        this.userService = userService;
+        this.passwordService = passwordService;
+    }
+
+    // =========================================================
+    // REGISTER
+    // =========================================================
 
     @PostMapping("/register")
     public ResponseEntity<ApiResponse<UserResponseDTO>> register(
-            @Valid @RequestBody RegisterRequestDTO request){
+            @Valid @RequestBody
+            RegisterRequestDTO request) {
 
         UserResponseDTO response =
                 userService.register(request);
 
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new ApiResponse<>(
-                        true,
-                        AppConstants.CREATED,
-                        response));
-
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(
+                        new ApiResponse<>(
+                                true,
+                                AppConstants.CREATED,
+                                response));
     }
-    
+
+    // =========================================================
+    // LOGIN
+    // =========================================================
+
     @PostMapping("/login")
     public ResponseEntity<LoginResponseDTO> login(
-            @Valid @RequestBody LoginRequestDTO request) {
+            @Valid @RequestBody
+            LoginRequestDTO request) {
 
-        return ResponseEntity.ok(userService.login(request));
+        LoginResponseDTO response =
+                userService.login(request);
+
+        return ResponseEntity.ok(
+                response);
     }
-    
+
+    // =========================================================
+    // CHANGE PASSWORD
+    // =========================================================
+
     @PutMapping("/change-password")
     public ResponseEntity<ApiResponse<Void>> changePassword(
-            @Valid @RequestBody ChangePasswordRequestDTO request) {
+            @Valid @RequestBody
+            ChangePasswordRequestDTO request) {
 
-        passwordService.changePassword(request);
+        passwordService.changePassword(
+                request);
 
         return ResponseEntity.ok(
                 new ApiResponse<>(
@@ -69,5 +91,4 @@ public class AuthController {
                         "Password changed successfully.",
                         null));
     }
-
 }

@@ -3,11 +3,22 @@ package com.RentFlow.dto.response;
 public class UserResponseDTO {
 
     private Long id;
+
     private String firstName;
+
     private String lastName;
+
     private String email;
+
     private String phone;
+
     private String role;
+
+    private Long organizationId;
+
+    private String organizationName;
+
+    private String organizationSlug;
 
     public UserResponseDTO() {
     }
@@ -16,7 +27,9 @@ public class UserResponseDTO {
         return id;
     }
 
-    public void setId(Long id) {
+    public void setId(
+            Long id) {
+
         this.id = id;
     }
 
@@ -24,7 +37,9 @@ public class UserResponseDTO {
         return firstName;
     }
 
-    public void setFirstName(String firstName) {
+    public void setFirstName(
+            String firstName) {
+
         this.firstName = firstName;
     }
 
@@ -32,7 +47,9 @@ public class UserResponseDTO {
         return lastName;
     }
 
-    public void setLastName(String lastName) {
+    public void setLastName(
+            String lastName) {
+
         this.lastName = lastName;
     }
 
@@ -40,7 +57,9 @@ public class UserResponseDTO {
         return email;
     }
 
-    public void setEmail(String email) {
+    public void setEmail(
+            String email) {
+
         this.email = email;
     }
 
@@ -48,7 +67,9 @@ public class UserResponseDTO {
         return phone;
     }
 
-    public void setPhone(String phone) {
+    public void setPhone(
+            String phone) {
+
         this.phone = phone;
     }
 
@@ -56,7 +77,42 @@ public class UserResponseDTO {
         return role;
     }
 
-    public void setRole(String role) {
+    public void setRole(
+            String role) {
+
         this.role = role;
+    }
+
+    public Long getOrganizationId() {
+        return organizationId;
+    }
+
+    public void setOrganizationId(
+            Long organizationId) {
+
+        this.organizationId =
+                organizationId;
+    }
+
+    public String getOrganizationName() {
+        return organizationName;
+    }
+
+    public void setOrganizationName(
+            String organizationName) {
+
+        this.organizationName =
+                organizationName;
+    }
+
+    public String getOrganizationSlug() {
+        return organizationSlug;
+    }
+
+    public void setOrganizationSlug(
+            String organizationSlug) {
+
+        this.organizationSlug =
+                organizationSlug;
     }
 }

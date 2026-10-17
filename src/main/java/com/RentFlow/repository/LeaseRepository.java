@@ -10,76 +10,86 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import com.RentFlow.entity.Lease;
-import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.Unit;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
 
 public interface LeaseRepository
-extends JpaRepository<Lease, Long>,
-        JpaSpecificationExecutor<Lease> {
+        extends JpaRepository<Lease, Long>,
+                JpaSpecificationExecutor<Lease> {
 
-	long countByStatus(LeaseStatus status);
+    // =========================================================
+    // STATUS
+    // =========================================================
 	
-    // Find all leases for a property
-    List<Lease> findByProperty(Property property);
-    
+	List<Lease> findByStatusAndEndDate(
+	        LeaseStatus status,
+	        LocalDate endDate);
+	
+	List<Lease> findByUnit_Property_OwnerAndStatus(
+	        User owner,
+	        LeaseStatus status);
+
+    long countByStatus(
+            LeaseStatus status);
+
+    List<Lease> findByStatus(
+            LeaseStatus status);
+
     List<Lease> findByStatusAndEndDateBefore(
             LeaseStatus status,
             LocalDate date);
 
-    // Find all leases for a tenant
-    List<Lease> findByTenant(Tenant tenant);
+    List<Lease> findByStatusAndEndDateLessThan(
+            LeaseStatus status,
+            LocalDate date);
 
-    List<Lease> findByPropertyOwner(User owner);
-    
-    List<Lease> findByPropertyOwnerAndStatus(
-            User owner,
-            LeaseStatus status);
-    // Check whether a property already has a lease with given status
-    boolean existsByPropertyAndStatus(
-            Property property,
-            LeaseStatus status);
+    List<Lease> findByStatusAndEndDateLessThanEqual(
+            LeaseStatus status,
+            LocalDate date);
 
-    // Find leases by status
-    List<Lease> findByStatus(LeaseStatus status);
-
-    // Find active lease for a property
-    List<Lease> findByPropertyAndStatus(
-            Property property,
-            LeaseStatus status);
-    Optional<Lease> findByTenantAndStatus(
-            Tenant tenant,
-            LeaseStatus status);
-	Optional<Lease> findByTenantAndPropertyAndStatus(Tenant tenant, Property property, LeaseStatus status);
-	
-	  // =========================================================
-    // PAGINATION
+    // =========================================================
+    // UNIT
     // =========================================================
 
-	 // Owner - all leases
-    Page<Lease> findByPropertyOwner(
-            User owner,
-            Pageable pageable);
+    List<Lease> findByUnit(
+            Unit unit);
 
+    List<Lease> findByUnitAndStatus(
+            Unit unit,
+            LeaseStatus status);
 
-    // Owner - leases by status
-    Page<Lease> findByPropertyOwnerAndStatus(
-            User owner,
-            LeaseStatus status,
-            Pageable pageable);
+    boolean existsByUnitAndStatus(
+            Unit unit,
+            LeaseStatus status);
 
+    Optional<Lease> findFirstByUnitAndStatus(
+            Unit unit,
+            LeaseStatus status);
 
-    // Tenant - all leases
+    // =========================================================
+    // TENANT
+    // =========================================================
+
+    List<Lease> findByTenant(
+            Tenant tenant);
+
     Page<Lease> findByTenant(
             Tenant tenant,
             Pageable pageable);
 
-
-    // Tenant - leases by status
     Page<Lease> findByTenantAndStatus(
             Tenant tenant,
             LeaseStatus status,
             Pageable pageable);
-	
+
+    Optional<Lease> findByTenantAndStatus(
+            Tenant tenant,
+            LeaseStatus status);
+
+    Optional<Lease>
+    findFirstByTenantAndStatusOrderByEndDateDesc(
+            Tenant tenant,
+            LeaseStatus status);
 }

@@ -1,4 +1,3 @@
-
 package com.RentFlow.service.Impl;
 
 import org.springframework.stereotype.Service;
@@ -6,12 +5,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.RentFlow.dto.response.AdminDashboardResponseDTO;
 import com.RentFlow.enums.LeaseStatus;
+import com.RentFlow.enums.OrganizationStatus;
 import com.RentFlow.enums.PaymentStatus;
 import com.RentFlow.enums.RoleType;
+import com.RentFlow.enums.SubscriptionStatus;
 import com.RentFlow.repository.LeaseRepository;
 import com.RentFlow.repository.OrganizationRepository;
 import com.RentFlow.repository.PaymentRepository;
 import com.RentFlow.repository.PropertyRepository;
+import com.RentFlow.repository.SubscriptionRepository;
 import com.RentFlow.repository.TenantRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.AdminDashboardService;
@@ -22,11 +24,18 @@ public class AdminDashboardServiceImpl
         implements AdminDashboardService {
 
     private final OrganizationRepository organizationRepository;
+
     private final UserRepository userRepository;
+
     private final PropertyRepository propertyRepository;
+
     private final TenantRepository tenantRepository;
+
     private final LeaseRepository leaseRepository;
+
     private final PaymentRepository paymentRepository;
+
+    private final SubscriptionRepository subscriptionRepository;
 
     public AdminDashboardServiceImpl(
             OrganizationRepository organizationRepository,
@@ -34,14 +43,29 @@ public class AdminDashboardServiceImpl
             PropertyRepository propertyRepository,
             TenantRepository tenantRepository,
             LeaseRepository leaseRepository,
-            PaymentRepository paymentRepository) {
+            PaymentRepository paymentRepository,
+            SubscriptionRepository subscriptionRepository) {
 
-        this.organizationRepository = organizationRepository;
-        this.userRepository = userRepository;
-        this.propertyRepository = propertyRepository;
-        this.tenantRepository = tenantRepository;
-        this.leaseRepository = leaseRepository;
-        this.paymentRepository = paymentRepository;
+        this.organizationRepository =
+                organizationRepository;
+
+        this.userRepository =
+                userRepository;
+
+        this.propertyRepository =
+                propertyRepository;
+
+        this.tenantRepository =
+                tenantRepository;
+
+        this.leaseRepository =
+                leaseRepository;
+
+        this.paymentRepository =
+                paymentRepository;
+
+        this.subscriptionRepository =
+                subscriptionRepository;
     }
 
     @Override
@@ -58,7 +82,16 @@ public class AdminDashboardServiceImpl
                 organizationRepository.count();
 
         long activeOrganizations =
-                organizationRepository.countByActiveTrue();
+                organizationRepository.countByStatus(
+                        OrganizationStatus.ACTIVE);
+
+        long suspendedOrganizations =
+                organizationRepository.countByStatus(
+                        OrganizationStatus.SUSPENDED);
+
+        long closedOrganizations =
+                organizationRepository.countByStatus(
+                        OrganizationStatus.CLOSED);
 
         // =====================================================
         // USERS
@@ -66,6 +99,10 @@ public class AdminDashboardServiceImpl
 
         long totalUsers =
                 userRepository.count();
+
+        long totalSuperAdmins =
+                userRepository.countByRole_Name(
+                        RoleType.SUPER_ADMIN);
 
         long totalOwners =
                 userRepository.countByRole_Name(
@@ -79,12 +116,37 @@ public class AdminDashboardServiceImpl
                 userRepository.countByRole_Name(
                         RoleType.TENANT);
 
+        long activeOwners =
+                countActiveUsers(
+                        RoleType.OWNER);
+
+        long activeManagers =
+                countActiveUsers(
+                        RoleType.MANAGER);
+
+        long activeTenants =
+                countActiveUsers(
+                        RoleType.TENANT);
+
         // =====================================================
         // PROPERTIES
         // =====================================================
 
         long totalProperties =
                 propertyRepository.count();
+
+        // =====================================================
+        // TENANT DOMAIN
+        // =====================================================
+
+        /*
+         * Tenant records are different from TENANT login users.
+         *
+         * We keep this count separately because the Tenant entity
+         * represents the rental-domain tenant.
+         */
+        long totalTenantRecords =
+                tenantRepository.count();
 
         // =====================================================
         // LEASES
@@ -125,6 +187,29 @@ public class AdminDashboardServiceImpl
                         PaymentStatus.OVERDUE);
 
         // =====================================================
+        // SUBSCRIPTIONS
+        // =====================================================
+
+        long totalSubscriptions =
+                subscriptionRepository.count();
+
+        long activeSubscriptions =
+                subscriptionRepository.countByStatus(
+                        SubscriptionStatus.ACTIVE);
+
+        long trialSubscriptions =
+                subscriptionRepository.countByStatus(
+                        SubscriptionStatus.TRIAL);
+
+        long expiredSubscriptions =
+                subscriptionRepository.countByStatus(
+                        SubscriptionStatus.EXPIRED);
+
+        long cancelledSubscriptions =
+                subscriptionRepository.countByStatus(
+                        SubscriptionStatus.CANCELLED);
+
+        // =====================================================
         // BUILD RESPONSE
         // =====================================================
 
@@ -134,8 +219,17 @@ public class AdminDashboardServiceImpl
         response.setActiveOrganizations(
                 activeOrganizations);
 
+        response.setSuspendedOrganizations(
+                suspendedOrganizations);
+
+        response.setClosedOrganizations(
+                closedOrganizations);
+
         response.setTotalUsers(
                 totalUsers);
+
+        response.setTotalSuperAdmins(
+                totalSuperAdmins);
 
         response.setTotalOwners(
                 totalOwners);
@@ -146,8 +240,20 @@ public class AdminDashboardServiceImpl
         response.setTotalTenants(
                 totalTenants);
 
+        response.setActiveOwners(
+                activeOwners);
+
+        response.setActiveManagers(
+                activeManagers);
+
+        response.setActiveTenants(
+                activeTenants);
+
         response.setTotalProperties(
                 totalProperties);
+
+        response.setTotalTenantRecords(
+                totalTenantRecords);
 
         response.setTotalLeases(
                 totalLeases);
@@ -173,7 +279,36 @@ public class AdminDashboardServiceImpl
         response.setOverduePayments(
                 overduePayments);
 
+        response.setTotalSubscriptions(
+                totalSubscriptions);
+
+        response.setActiveSubscriptions(
+                activeSubscriptions);
+
+        response.setTrialSubscriptions(
+                trialSubscriptions);
+
+        response.setExpiredSubscriptions(
+                expiredSubscriptions);
+
+        response.setCancelledSubscriptions(
+                cancelledSubscriptions);
+
         return response;
     }
-}
 
+    /*
+     * Counts only enabled users for the requested role.
+     *
+     * This is intentionally kept separate from total role
+     * counts so the Super Admin dashboard can distinguish
+     * registered users from currently active users.
+     */
+    private long countActiveUsers(
+            RoleType roleType) {
+
+        return userRepository
+                .countByRole_NameAndEnabledTrue(
+                        roleType);
+    }
+}

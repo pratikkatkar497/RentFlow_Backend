@@ -1,14 +1,15 @@
+
 package com.RentFlow.service.Impl;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
-import org.modelmapper.ModelMapper;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,7 @@ import com.RentFlow.entity.Role;
 import com.RentFlow.entity.Subscription;
 import com.RentFlow.entity.SubscriptionPlan;
 import com.RentFlow.entity.User;
+import com.RentFlow.enums.OrganizationStatus;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.enums.SubscriptionStatus;
 import com.RentFlow.exception.EmailAlreadyExistsException;
@@ -33,7 +35,6 @@ import com.RentFlow.repository.SubscriptionPlanRepository;
 import com.RentFlow.repository.SubscriptionRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.security.jwt.JwtUtil;
-import com.RentFlow.service.SubscriptionLimitService;
 import com.RentFlow.service.UserService;
 
 @Service
@@ -41,10 +42,8 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
-    private final ModelMapper modelMapper;
+    private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
-    private final SubscriptionLimitService subscriptionLimitService;
     private final UserDetailsService userDetailsService;
     private final OrganizationRepository organizationRepository;
     private final SubscriptionRepository subscriptionRepository;
@@ -54,74 +53,81 @@ public class UserServiceImpl implements UserService {
     public UserServiceImpl(
             UserRepository userRepository,
             RoleRepository roleRepository,
-            BCryptPasswordEncoder passwordEncoder,
-            SubscriptionLimitService subscriptionLimitService,
-            ModelMapper modelMapper,
+            PasswordEncoder passwordEncoder,
             AuthenticationManager authenticationManager,
+            UserDetailsService userDetailsService,
             OrganizationRepository organizationRepository,
             SubscriptionRepository subscriptionRepository,
             SubscriptionPlanRepository subscriptionPlanRepository,
-            UserDetailsService userDetailsService,
             JwtUtil jwtUtil) {
 
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
-        this.modelMapper = modelMapper;
         this.authenticationManager = authenticationManager;
-        this.subscriptionLimitService = subscriptionLimitService;
+        this.userDetailsService = userDetailsService;
         this.organizationRepository = organizationRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.subscriptionPlanRepository = subscriptionPlanRepository;
-        this.userDetailsService = userDetailsService;
         this.jwtUtil = jwtUtil;
     }
 
-    @Transactional
+    // =========================================================
+    // REGISTER OWNER + ORGANIZATION
+    // =========================================================
+
     @Override
+    @Transactional
     public UserResponseDTO register(RegisterRequestDTO request) {
 
-        // 1. Check if email already exists
-        if (userRepository.existsByEmail(request.getEmail())) {
+        String email = normalizeEmail(request.getEmail());
+        String phone = normalizePhone(request.getPhone());
+        String organizationName =
+                normalizeOrganizationName(request.getOrganizationName());
+
+        // -----------------------------------------------------
+        // Duplicate user checks
+        // -----------------------------------------------------
+
+        if (userRepository.existsByEmail(email)) {
             throw new EmailAlreadyExistsException(
                     "Email already exists");
         }
 
-        // 2. Check if phone already exists
-        if (userRepository.existsByPhone(request.getPhone())) {
+        if (userRepository.existsByPhone(phone)) {
             throw new PhoneAlreadyExistsException(
                     "Phone number already exists");
         }
 
-        // 3. Get OWNER role
-        Role role = roleRepository.findByName(RoleType.OWNER)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Role not found"));
+        // -----------------------------------------------------
+        // OWNER role
+        // -----------------------------------------------------
 
-        // 4. Create Organization
+        Role ownerRole =
+                roleRepository.findByName(RoleType.OWNER)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "OWNER role not found"));
+
+        // -----------------------------------------------------
+        // Create organization
+        // -----------------------------------------------------
+
         Organization organization = new Organization();
 
-        organization.setName(
-                request.getFirstName()
-                        + " "
-                        + request.getLastName()
-                        + "'s Organization"
+        organization.setName(organizationName);
+        organization.setSlug(generateUniqueSlug(organizationName));
+        organization.setStatus(
+                OrganizationStatus.ACTIVE
         );
-
-        organization.setSlug(
-                request.getFirstName().toLowerCase()
-                        + "-"
-                        + request.getLastName().toLowerCase()
-                        + "-org"
-        );
-
-        organization.setActive(true);
 
         Organization savedOrganization =
                 organizationRepository.save(organization);
 
-        // 5. Find FREE subscription plan
+        // -----------------------------------------------------
+        // Find FREE subscription plan
+        // -----------------------------------------------------
+
         SubscriptionPlan freePlan =
                 subscriptionPlanRepository
                         .findByName(
@@ -130,109 +136,249 @@ public class UserServiceImpl implements UserService {
                                 new ResourceNotFoundException(
                                         "FREE subscription plan not found"));
 
-        // 6. Create FREE subscription
+        if (!Boolean.TRUE.equals(freePlan.getActive())) {
+            throw new IllegalStateException(
+                    "FREE subscription plan is inactive");
+        }
+
+        // -----------------------------------------------------
+        // Create FREE subscription
+        // -----------------------------------------------------
+
         Subscription subscription = new Subscription();
 
-        LocalDateTime subscriptionStartDate = LocalDateTime.now();
+        LocalDateTime startDate = LocalDateTime.now();
 
         subscription.setOrganization(savedOrganization);
         subscription.setPlan(freePlan);
-        subscription.setPrice(freePlan.getPrice());
-        subscription.setStartDate(subscriptionStartDate);
-        subscription.setEndDate(subscriptionStartDate.plusYears(100));
-        subscription.setStatus(SubscriptionStatus.ACTIVE);
+        subscription.setPrice(
+                freePlan.getPrice() != null
+                        ? freePlan.getPrice()
+                        : java.math.BigDecimal.ZERO);
+
+        subscription.setStartDate(startDate);
+
+        /*
+         * FREE plan is treated as an initial platform subscription.
+         * Commercial paid-plan renewal logic is handled separately
+         * by SubscriptionService.
+         */
+        subscription.setEndDate(
+                startDate.plusYears(100));
+
+        subscription.setStatus(
+                SubscriptionStatus.ACTIVE);
+
         subscription.setAutoRenew(false);
         subscription.setRenewalDate(null);
 
         subscriptionRepository.save(subscription);
 
-        // 7. Create OWNER user
+        // -----------------------------------------------------
+        // Create OWNER user
+        // -----------------------------------------------------
+
         User user = new User();
-        
 
-        user.setFirstName(request.getFirstName());
-        user.setLastName(request.getLastName());
-        user.setEmail(request.getEmail());
-        user.setPhone(request.getPhone());
+        user.setFirstName(
+                request.getFirstName().trim());
 
-        // 8. Encrypt password
+        user.setLastName(
+                request.getLastName().trim());
+
+        user.setEmail(email);
+        user.setPhone(phone);
+
         user.setPassword(
                 passwordEncoder.encode(
-                        request.getPassword())
-        );
+                        request.getPassword()));
 
-        // 9. Assign OWNER role
-        user.setRole(role);
-
-        // 10. Assign Organization
+        user.setEnabled(true);
+        user.setRole(ownerRole);
         user.setOrganization(savedOrganization);
 
-        // 11. Save user
         User savedUser =
                 userRepository.save(user);
 
-        // 12. Map User to response DTO
-        UserResponseDTO response =
-                modelMapper.map(
-                        savedUser,
-                        UserResponseDTO.class
-                );
+        // -----------------------------------------------------
+        // Set primary owner
+        // -----------------------------------------------------
 
-        // 13. Set role manually
-        response.setRole(
-                savedUser.getRole()
-                        .getName()
-                        .name()
-        );
+        savedOrganization.setOwner(savedUser);
 
-        return response;
+        organizationRepository.save(savedOrganization);
+
+        // -----------------------------------------------------
+        // Build response
+        // -----------------------------------------------------
+
+        return buildUserResponse(
+                savedUser,
+                savedOrganization);
     }
+
+    // =========================================================
+    // LOGIN
+    // =========================================================
 
     @Override
     public LoginResponseDTO login(
             LoginRequestDTO request) {
 
-        // Authenticate email & password
+        String email =
+                normalizeEmail(request.getEmail());
+
         authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(
-                        request.getEmail(),
-                        request.getPassword()
-                )
-        );
+                        email,
+                        request.getPassword()));
 
-        // Fetch user from database
         User user =
-                userRepository
-                        .findByEmail(request.getEmail())
+                userRepository.findByEmail(email)
                         .orElseThrow(() ->
                                 new UsernameNotFoundException(
                                         "User not found"));
 
-        // Load UserDetails
+        if (!Boolean.TRUE.equals(user.getEnabled())) {
+            throw new UsernameNotFoundException(
+                    "User account is disabled");
+        }
+
         UserDetails userDetails =
                 userDetailsService
-                        .loadUserByUsername(
-                                request.getEmail());
+                        .loadUserByUsername(email);
 
-        // Generate JWT Token
         String token =
                 jwtUtil.generateToken(userDetails);
 
-        // Build response
         LoginResponseDTO response =
                 new LoginResponseDTO();
 
         response.setMessage("Login Successful");
         response.setEmail(user.getEmail());
+
         response.setRole(
                 user.getRole()
                         .getName()
-                        .name()
-        );
+                        .name());
+
         response.setToken(token);
 
         return response;
     }
-    
-    
+
+    // =========================================================
+    // USER RESPONSE
+    // =========================================================
+
+    private UserResponseDTO buildUserResponse(
+            User user,
+            Organization organization) {
+
+        UserResponseDTO response =
+                new UserResponseDTO();
+
+        response.setId(user.getId());
+        response.setFirstName(user.getFirstName());
+        response.setLastName(user.getLastName());
+        response.setEmail(user.getEmail());
+        response.setPhone(user.getPhone());
+
+        if (user.getRole() != null) {
+            response.setRole(
+                    user.getRole()
+                            .getName()
+                            .name());
+        }
+
+        if (organization != null) {
+            response.setOrganizationId(
+                    organization.getId());
+
+            response.setOrganizationName(
+                    organization.getName());
+
+            response.setOrganizationSlug(
+                    organization.getSlug());
+        }
+
+        return response;
+    }
+
+    // =========================================================
+    // NORMALIZATION
+    // =========================================================
+
+    private String normalizeEmail(String email) {
+
+        if (email == null) {
+            return null;
+        }
+
+        return email.trim().toLowerCase();
+    }
+
+    private String normalizePhone(String phone) {
+
+        if (phone == null) {
+            return null;
+        }
+
+        return phone.trim();
+    }
+
+    private String normalizeOrganizationName(
+            String organizationName) {
+
+        return organizationName
+                .trim()
+                .replaceAll("\\s+", " ");
+    }
+
+    // =========================================================
+    // UNIQUE ORGANIZATION SLUG
+    // =========================================================
+
+    private String generateUniqueSlug(
+            String organizationName) {
+
+        String baseSlug =
+                organizationName
+                        .toLowerCase()
+                        .replaceAll("[^a-z0-9]+", "-")
+                        .replaceAll("^-+", "")
+                        .replaceAll("-+$", "");
+
+        if (baseSlug.isEmpty()) {
+            baseSlug = "organization";
+        }
+
+        /*
+         * Keep the slug within the database column limit.
+         */
+        if (baseSlug.length() > 85) {
+            baseSlug =
+                    baseSlug.substring(0, 85)
+                            .replaceAll("-+$", "");
+        }
+
+        String slug =
+                baseSlug + "-" + randomSlugSuffix();
+
+        while (organizationRepository.existsBySlug(slug)) {
+
+            slug =
+                    baseSlug + "-" + randomSlugSuffix();
+        }
+
+        return slug;
+    }
+
+    private String randomSlugSuffix() {
+
+        return UUID.randomUUID()
+                .toString()
+                .replace("-", "")
+                .substring(0, 8);
+    }
 }

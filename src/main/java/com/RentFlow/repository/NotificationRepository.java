@@ -1,3 +1,4 @@
+
 package com.RentFlow.repository;
 
 import java.util.List;
@@ -11,11 +12,15 @@ import com.RentFlow.enums.NotificationType;
 
 public interface NotificationRepository
         extends JpaRepository<Notification, Long> {
-	
-	boolean existsByUserAndTypeAndMessage(
-	        User user,
-	        NotificationType type,
-	        String message);
+
+    boolean existsByUserAndTypeAndMessage(
+            User user,
+            NotificationType type,
+            String message);
+
+    boolean existsByUserAndEventKey(
+            User user,
+            String eventKey);
 
     List<Notification> findByUserOrderByCreatedAtDesc(
             User user);

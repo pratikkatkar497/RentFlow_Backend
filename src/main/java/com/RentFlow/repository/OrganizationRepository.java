@@ -6,17 +6,20 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import com.RentFlow.entity.Organization;
+import com.RentFlow.enums.OrganizationStatus;
 
 public interface OrganizationRepository
         extends JpaRepository<Organization, Long> {
 
     Optional<Organization> findBySlug(String slug);
 
-    List<Organization> findByActiveTrue();
+    boolean existsBySlug(String slug);
+
+    List<Organization> findByStatus(
+            OrganizationStatus status);
 
     List<Organization> findAllByOrderByIdDesc();
 
-    boolean existsBySlug(String slug);
-
-    long countByActiveTrue();
+    long countByStatus(
+            OrganizationStatus status);
 }

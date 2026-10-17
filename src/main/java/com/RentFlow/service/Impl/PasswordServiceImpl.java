@@ -2,7 +2,7 @@ package com.RentFlow.service.Impl;
 
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import com.RentFlow.dto.request.ChangePasswordRequestDTO;
@@ -16,11 +16,11 @@ import com.RentFlow.service.PasswordService;
 public class PasswordServiceImpl implements PasswordService {
 
     private final UserRepository userRepository;
-    private final BCryptPasswordEncoder passwordEncoder;
+    private final PasswordEncoder passwordEncoder;
 
     public PasswordServiceImpl(
             UserRepository userRepository,
-            BCryptPasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder) {
 
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -30,20 +30,39 @@ public class PasswordServiceImpl implements PasswordService {
     public void changePassword(
             ChangePasswordRequestDTO request) {
 
+        // -----------------------------------------------------
+        // Get currently authenticated user
+        // -----------------------------------------------------
+
         Authentication authentication =
                 SecurityContextHolder
                         .getContext()
                         .getAuthentication();
 
-        String email = authentication.getName();
+        if (authentication == null
+                || !authentication.isAuthenticated()) {
+
+            throw new BadRequestException(
+                    "User is not authenticated");
+        }
+
+        String email =
+                authentication.getName();
+
+        // -----------------------------------------------------
+        // Find current user
+        // -----------------------------------------------------
 
         User user =
                 userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found"));
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "User not found"));
 
-        // Check current password
+        // -----------------------------------------------------
+        // Verify current password
+        // -----------------------------------------------------
+
         if (!passwordEncoder.matches(
                 request.getCurrentPassword(),
                 user.getPassword())) {
@@ -52,7 +71,10 @@ public class PasswordServiceImpl implements PasswordService {
                     "Current password is incorrect");
         }
 
-        // Check new password confirmation
+        // -----------------------------------------------------
+        // Verify confirmation password
+        // -----------------------------------------------------
+
         if (!request.getNewPassword()
                 .equals(request.getConfirmPassword())) {
 
@@ -60,7 +82,10 @@ public class PasswordServiceImpl implements PasswordService {
                     "New password and confirm password do not match");
         }
 
-        // Prevent same password
+        // -----------------------------------------------------
+        // Prevent reusing current password
+        // -----------------------------------------------------
+
         if (passwordEncoder.matches(
                 request.getNewPassword(),
                 user.getPassword())) {
@@ -69,7 +94,10 @@ public class PasswordServiceImpl implements PasswordService {
                     "New password must be different from current password");
         }
 
+        // -----------------------------------------------------
         // Encode and save new password
+        // -----------------------------------------------------
+
         user.setPassword(
                 passwordEncoder.encode(
                         request.getNewPassword()));

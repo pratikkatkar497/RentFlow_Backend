@@ -1,3 +1,4 @@
+
 package com.RentFlow.entity;
 
 import java.time.LocalDateTime;
@@ -22,8 +23,19 @@ import com.RentFlow.enums.NotificationType;
 @Table(
     name = "notifications",
     indexes = {
-        @Index(name = "idx_notification_user", columnList = "user_id"),
-        @Index(name = "idx_notification_status", columnList = "status")
+        @Index(
+            name = "idx_notification_user",
+            columnList = "user_id"
+        ),
+        @Index(
+            name = "idx_notification_status",
+            columnList = "status"
+        ),
+        @Index(
+            name = "uk_notification_user_event",
+            columnList = "user_id, event_key",
+            unique = true
+        )
     }
 )
 public class Notification {
@@ -52,6 +64,15 @@ public class Notification {
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
+
+    /*
+     * Stable identifier for an event that must not create
+     * duplicate notifications for the same user.
+     *
+     * NULL is allowed for legacy/general notifications.
+     */
+    @Column(name = "event_key", length = 150)
+    private String eventKey;
 
     public Notification() {
     }
@@ -110,5 +131,13 @@ public class Notification {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public String getEventKey() {
+        return eventKey;
+    }
+
+    public void setEventKey(String eventKey) {
+        this.eventKey = eventKey;
     }
 }

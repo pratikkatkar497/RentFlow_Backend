@@ -45,10 +45,21 @@ public class SubscriptionPlanServiceImpl
 
         plan.setName(request.getName());
         plan.setPrice(request.getPrice());
-        plan.setBillingCycle(request.getBillingCycle());
-        plan.setMaxProperties(request.getMaxProperties());
-        plan.setMaxTenants(request.getMaxTenants());
-        plan.setMaxUsers(request.getMaxUsers());
+        plan.setBillingCycle(
+                request.getBillingCycle());
+
+        plan.setMaxProperties(
+                request.getMaxProperties());
+
+        plan.setMaxTenants(
+                request.getMaxTenants());
+
+        plan.setMaxUnits(
+                request.getMaxUnits());
+
+        plan.setMaxUsers(
+                request.getMaxUsers());
+
         plan.setActive(true);
 
         SubscriptionPlan savedPlan =
@@ -63,7 +74,8 @@ public class SubscriptionPlanServiceImpl
             Long id) {
 
         SubscriptionPlan plan =
-                subscriptionPlanRepository.findById(id)
+                subscriptionPlanRepository
+                        .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Subscription plan not found with id: "
@@ -102,30 +114,37 @@ public class SubscriptionPlanServiceImpl
             SubscriptionPlanRequestDTO request) {
 
         SubscriptionPlan plan =
-                subscriptionPlanRepository.findById(id)
+                subscriptionPlanRepository
+                        .findById(id)
                         .orElseThrow(() ->
-                                new RuntimeException(
+                                new ResourceNotFoundException(
                                         "Subscription plan not found with id: "
                                                 + id));
 
-        /*
-         * Check whether another plan already uses
-         * the requested name.
-         */
         if (!plan.getName().equals(request.getName())
                 && subscriptionPlanRepository
                         .existsByName(request.getName())) {
 
-            throw new RuntimeException(
+            throw new BadRequestException(
                     "Subscription plan name already exists");
         }
 
         plan.setName(request.getName());
         plan.setPrice(request.getPrice());
-        plan.setBillingCycle(request.getBillingCycle());
-        plan.setMaxProperties(request.getMaxProperties());
-        plan.setMaxTenants(request.getMaxTenants());
-        plan.setMaxUsers(request.getMaxUsers());
+        plan.setBillingCycle(
+                request.getBillingCycle());
+
+        plan.setMaxProperties(
+                request.getMaxProperties());
+
+        plan.setMaxTenants(
+                request.getMaxTenants());
+
+        plan.setMaxUnits(
+                request.getMaxUnits());
+
+        plan.setMaxUsers(
+                request.getMaxUsers());
 
         SubscriptionPlan updatedPlan =
                 subscriptionPlanRepository.save(plan);
@@ -137,9 +156,10 @@ public class SubscriptionPlanServiceImpl
     public void deactivatePlan(Long id) {
 
         SubscriptionPlan plan =
-                subscriptionPlanRepository.findById(id)
+                subscriptionPlanRepository
+                        .findById(id)
                         .orElseThrow(() ->
-                                new RuntimeException(
+                                new ResourceNotFoundException(
                                         "Subscription plan not found with id: "
                                                 + id));
 
@@ -158,8 +178,8 @@ public class SubscriptionPlanServiceImpl
                 plan.getBillingCycle(),
                 plan.getMaxProperties(),
                 plan.getMaxTenants(),
+                plan.getMaxUnits(),
                 plan.getMaxUsers(),
-                plan.getActive()
-        );
+                plan.getActive());
     }
 }

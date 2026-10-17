@@ -10,24 +10,20 @@ import com.RentFlow.enums.RoleType;
 
 @Entity
 @Table(name = "roles")
-
 public class Role extends BaseEntity {
 
-	@Enumerated(EnumType.STRING)
-	@Column(nullable = false, unique = true)
-	private RoleType name;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "name", nullable = false, unique = true, length = 30)
+    private RoleType name;
 
-	public RoleType getName() {
-		return name;
-	}
+    public Role() {
+    }
 
-	public void setName(RoleType name) {
-		this.name = name;
-	}
+    public RoleType getName() {
+        return name;
+    }
 
-	public Role(RoleType name) {
-		this.name = name;
-	}
-	public Role() {
-	}
+    public void setName(RoleType name) {
+        this.name = name;
+    }
 }

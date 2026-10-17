@@ -3,7 +3,7 @@ package com.RentFlow.service.Impl;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,6 +13,7 @@ import com.RentFlow.dto.response.AdminUserResponseDTO;
 import com.RentFlow.entity.Organization;
 import com.RentFlow.entity.Role;
 import com.RentFlow.entity.User;
+import com.RentFlow.enums.OrganizationStatus;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.exception.BusinessException;
 import com.RentFlow.exception.ResourceNotFoundException;
@@ -20,167 +21,420 @@ import com.RentFlow.repository.OrganizationRepository;
 import com.RentFlow.repository.RoleRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.AdminOwnerService;
+import com.RentFlow.service.SubscriptionLimitService;
 
 @Service
 @Transactional
-public class AdminOwnerServiceImpl implements AdminOwnerService {
+public class AdminOwnerServiceImpl
+        implements AdminOwnerService {
 
-	private final UserRepository userRepository;
-	private final RoleRepository roleRepository;
-	private final OrganizationRepository organizationRepository;
-	private final BCryptPasswordEncoder passwordEncoder;
+    private final UserRepository userRepository;
 
-	public AdminOwnerServiceImpl(UserRepository userRepository, RoleRepository roleRepository,
-			OrganizationRepository organizationRepository, BCryptPasswordEncoder passwordEncoder) {
+    private final RoleRepository roleRepository;
 
-		this.userRepository = userRepository;
-		this.roleRepository = roleRepository;
-		this.organizationRepository = organizationRepository;
-		this.passwordEncoder = passwordEncoder;
-	}
+    private final OrganizationRepository
+            organizationRepository;
 
-	@Override
-	public AdminUserResponseDTO createOwner(CreateOwnerRequestDTO request) {
+    private final PasswordEncoder passwordEncoder;
 
-		// 1. Validate organization
-		Organization organization = organizationRepository.findById(request.getOrganizationId()).orElseThrow(
-				() -> new ResourceNotFoundException("Organization not found with id: " + request.getOrganizationId()));
+    private final SubscriptionLimitService
+            subscriptionLimitService;
 
-		// 2. Organization must be active
-		if (!Boolean.TRUE.equals(organization.getActive())) {
-			throw new BusinessException("Cannot create owner for an inactive organization");
-		}
+    public AdminOwnerServiceImpl(
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            OrganizationRepository organizationRepository,
+            PasswordEncoder passwordEncoder,
+            SubscriptionLimitService subscriptionLimitService) {
 
-		// 3. Check duplicate email
-		if (userRepository.existsByEmail(request.getEmail())) {
-			throw new BusinessException("Email is already registered");
-		}
+        this.userRepository =
+                userRepository;
 
-		// 4. Check duplicate phone
-		if (userRepository.existsByPhone(request.getPhone())) {
-			throw new BusinessException("Phone number is already registered");
-		}
+        this.roleRepository =
+                roleRepository;
 
-		// 5. Find OWNER role
-		Role ownerRole = roleRepository.findByName(RoleType.OWNER)
-				.orElseThrow(() -> new ResourceNotFoundException("OWNER role not found"));
+        this.organizationRepository =
+                organizationRepository;
 
-		// 6. Create user
-		User owner = new User();
+        this.passwordEncoder =
+                passwordEncoder;
 
-		owner.setFirstName(request.getFirstName());
-		owner.setLastName(request.getLastName());
-		owner.setEmail(request.getEmail());
-		owner.setPhone(request.getPhone());
+        this.subscriptionLimitService =
+                subscriptionLimitService;
+    }
 
-		// Never store plain-text password
-		owner.setPassword(passwordEncoder.encode(request.getPassword()));
+    @Override
+    public AdminUserResponseDTO createOwner(
+            CreateOwnerRequestDTO request) {
 
-		owner.setEnabled(true);
-		owner.setRole(ownerRole);
-		owner.setOrganization(organization);
+        // =====================================================
+        // 1. Find organization
+        // =====================================================
 
-		// 7. Save
-		User savedOwner = userRepository.save(owner);
+        Organization organization =
+                organizationRepository
+                        .findById(
+                                request.getOrganizationId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Organization not found with id: "
+                                                + request.getOrganizationId()));
 
-		// 8. Map response
-		return mapToResponse(savedOwner);
-	}
+        // =====================================================
+        // 2. Organization must be ACTIVE
+        // =====================================================
 
-	private AdminUserResponseDTO mapToResponse(User user) {
+        if (organization.getStatus()
+                != OrganizationStatus.ACTIVE) {
 
-		Long organizationId = null;
-		String organizationName = null;
+            throw new BusinessException(
+                    "Cannot create owner for a non-active organization");
+        }
 
-		if (user.getOrganization() != null) {
-			organizationId = user.getOrganization().getId();
+        // =====================================================
+        // 3. Only one primary OWNER per organization
+        // =====================================================
 
-			organizationName = user.getOrganization().getName();
-		}
+        if (organization.getOwner() != null) {
 
-		String role = null;
+            throw new BusinessException(
+                    "Organization already has a primary owner");
+        }
 
-		if (user.getRole() != null) {
-			role = user.getRole().getName().name();
-		}
+        /*
+         * Protect against inconsistent database state:
+         *
+         * organization.owner_id may be NULL while an OWNER
+         * user already exists for this organization.
+         */
+        User existingOrganizationOwner =
+                userRepository
+                        .findFirstByOrganizationIdAndRole_Name(
+                                organization.getId(),
+                                RoleType.OWNER)
+                        .orElse(null);
 
-		return new AdminUserResponseDTO(user.getId(), user.getFirstName(), user.getLastName(), user.getEmail(),
-				user.getPhone(), role, user.getEnabled(), organizationId, organizationName, user.getCreatedAt(),
-				user.getUpdatedAt());
-	}
+        if (existingOrganizationOwner != null) {
 
-	@Override
-	@Transactional(readOnly = true)
-	public List<AdminUserResponseDTO> getAllOwners() {
+            throw new BusinessException(
+                    "Organization already has an OWNER");
+        }
 
-		List<User> owners = userRepository.findByRole_NameOrderByIdDesc(RoleType.OWNER);
+        // =====================================================
+        // 4. Subscription must be active
+        // =====================================================
 
-		return owners.stream().map(this::mapToResponse).collect(Collectors.toList());
-	}
+        subscriptionLimitService
+                .checkSubscriptionActive(
+                        organization.getId());
 
-	@Override
-	@Transactional(readOnly = true)
-	public AdminUserResponseDTO getOwnerById(Long id) {
+        // =====================================================
+        // 5. OWNER consumes one staff seat
+        // =====================================================
 
-		User user = userRepository.findById(id)
-				.orElseThrow(() -> new ResourceNotFoundException("Owner not found with id: " + id));
+        subscriptionLimitService
+                .checkUserLimit(
+                        organization.getId());
 
-		if (user.getRole() == null || user.getRole().getName() != RoleType.OWNER) {
+        // =====================================================
+        // 6. Normalize email
+        // =====================================================
 
-			throw new ResourceNotFoundException("Owner not found with id: " + id);
-		}
+        String email =
+                request.getEmail()
+                        .trim()
+                        .toLowerCase();
 
-		return mapToResponse(user);
-	}
+        String phone =
+                request.getPhone()
+                        .trim();
 
-	@Override
-	public AdminUserResponseDTO updateOwnerStatus(Long id, boolean enabled) {
+        // =====================================================
+        // 7. Duplicate email
+        // =====================================================
 
-		User owner = userRepository.findById(id)
-				.orElseThrow(() -> new ResourceNotFoundException("Owner not found with id: " + id));
+        if (userRepository.existsByEmail(
+                email)) {
 
-		if (owner.getRole() == null || owner.getRole().getName() != RoleType.OWNER) {
+            throw new BusinessException(
+                    "Email is already registered");
+        }
 
-			throw new ResourceNotFoundException("Owner not found with id: " + id);
-		}
+        // =====================================================
+        // 8. Duplicate phone
+        // =====================================================
 
-		owner.setEnabled(enabled);
+        if (userRepository.existsByPhone(
+                phone)) {
 
-		User updatedOwner = userRepository.save(owner);
+            throw new BusinessException(
+                    "Phone number is already registered");
+        }
 
-		return mapToResponse(updatedOwner);
-	}
-	
-	@Override
-	public AdminUserResponseDTO updateOwner(
-	        Long id,
-	        UpdateOwnerRequestDTO request) {
+        // =====================================================
+        // 9. Find OWNER role
+        // =====================================================
 
-	    User owner = userRepository.findById(id)
-	            .orElseThrow(() ->
-	                    new ResourceNotFoundException(
-	                            "Owner not found with id: " + id));
+        Role ownerRole =
+                roleRepository
+                        .findByName(
+                                RoleType.OWNER)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "OWNER role not found"));
 
-	    if (owner.getRole() == null ||
-	            owner.getRole().getName() != RoleType.OWNER) {
+        // =====================================================
+        // 10. Create OWNER
+        // =====================================================
 
-	        throw new ResourceNotFoundException(
-	                "Owner not found with id: " + id);
-	    }
+        User owner =
+                new User();
 
-	    if (!owner.getPhone().equals(request.getPhone())
-	            && userRepository.existsByPhone(request.getPhone())) {
+        owner.setFirstName(
+                request.getFirstName()
+                        .trim());
 
-	        throw new BusinessException(
-	                "Phone number is already registered");
-	    }
+        owner.setLastName(
+                request.getLastName()
+                        .trim());
 
-	    owner.setFirstName(request.getFirstName());
-	    owner.setLastName(request.getLastName());
-	    owner.setPhone(request.getPhone());
+        owner.setEmail(
+                email);
 
-	    User updatedOwner = userRepository.save(owner);
+        owner.setPhone(
+                phone);
 
-	    return mapToResponse(updatedOwner);
-	}
+        owner.setPassword(
+                passwordEncoder.encode(
+                        request.getPassword()));
+
+        owner.setEnabled(
+                true);
+
+        owner.setRole(
+                ownerRole);
+
+        owner.setOrganization(
+                organization);
+
+        User savedOwner =
+                userRepository.save(
+                        owner);
+
+        // =====================================================
+        // 11. Set primary organization owner
+        // =====================================================
+
+        organization.setOwner(
+                savedOwner);
+
+        organizationRepository.save(
+                organization);
+
+        // =====================================================
+        // 12. Response
+        // =====================================================
+
+        return mapToResponse(
+                savedOwner);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AdminUserResponseDTO>
+            getAllOwners() {
+
+        return userRepository
+                .findByRole_NameOrderByIdDesc(
+                        RoleType.OWNER)
+                .stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AdminUserResponseDTO getOwnerById(
+            Long id) {
+
+        User user =
+                userRepository
+                        .findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Owner not found with id: "
+                                                + id));
+
+        if (user.getRole() == null
+                || user.getRole().getName()
+                        != RoleType.OWNER) {
+
+            throw new ResourceNotFoundException(
+                    "Owner not found with id: "
+                            + id);
+        }
+
+        return mapToResponse(
+                user);
+    }
+
+    @Override
+    public AdminUserResponseDTO updateOwnerStatus(
+            Long id,
+            boolean enabled) {
+
+        User owner =
+                userRepository
+                        .findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Owner not found with id: "
+                                                + id));
+
+        if (owner.getRole() == null
+                || owner.getRole().getName()
+                        != RoleType.OWNER) {
+
+            throw new ResourceNotFoundException(
+                    "Owner not found with id: "
+                            + id);
+        }
+
+        // =====================================================
+        // Do not disable the primary organization owner
+        // =====================================================
+
+        if (!enabled
+                && owner.getOrganization() != null) {
+
+            Organization organization =
+                    owner.getOrganization();
+
+            if (organization.getOwner() != null
+                    && organization.getOwner()
+                            .getId()
+                            .equals(owner.getId())) {
+
+                throw new BusinessException(
+                        "Primary organization owner cannot be disabled. "
+                                + "Suspend the organization instead.");
+            }
+        }
+
+        owner.setEnabled(
+                enabled);
+
+        User updatedOwner =
+                userRepository.save(
+                        owner);
+
+        return mapToResponse(
+                updatedOwner);
+    }
+
+    @Override
+    public AdminUserResponseDTO updateOwner(
+            Long id,
+            UpdateOwnerRequestDTO request) {
+
+        User owner =
+                userRepository
+                        .findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Owner not found with id: "
+                                                + id));
+
+        if (owner.getRole() == null
+                || owner.getRole().getName()
+                        != RoleType.OWNER) {
+
+            throw new ResourceNotFoundException(
+                    "Owner not found with id: "
+                            + id);
+        }
+
+        String phone =
+                request.getPhone()
+                        .trim();
+
+        if (!phone.equals(
+                owner.getPhone())
+                && userRepository.existsByPhone(
+                        phone)) {
+
+            throw new BusinessException(
+                    "Phone number is already registered");
+        }
+
+        owner.setFirstName(
+                request.getFirstName()
+                        .trim());
+
+        owner.setLastName(
+                request.getLastName()
+                        .trim());
+
+        owner.setPhone(
+                phone);
+
+        User updatedOwner =
+                userRepository.save(
+                        owner);
+
+        return mapToResponse(
+                updatedOwner);
+    }
+
+    private AdminUserResponseDTO mapToResponse(
+            User user) {
+
+        AdminUserResponseDTO response =
+                new AdminUserResponseDTO();
+
+        response.setId(
+                user.getId());
+
+        response.setFirstName(
+                user.getFirstName());
+
+        response.setLastName(
+                user.getLastName());
+
+        response.setEmail(
+                user.getEmail());
+
+        response.setPhone(
+                user.getPhone());
+
+        response.setEnabled(
+                user.getEnabled());
+
+        if (user.getRole() != null) {
+
+            response.setRole(
+                    user.getRole()
+                            .getName()
+                            .name());
+        }
+
+        if (user.getOrganization() != null) {
+
+            response.setOrganizationId(
+                    user.getOrganization()
+                            .getId());
+
+            response.setOrganizationName(
+                    user.getOrganization()
+                            .getName());
+        }
+
+        response.setCreatedAt(
+                user.getCreatedAt());
+
+        response.setUpdatedAt(
+                user.getUpdatedAt());
+
+        return response;
+    }
 }

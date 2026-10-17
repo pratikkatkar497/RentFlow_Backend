@@ -26,18 +26,46 @@ public class TenantSpecification {
                     criteriaBuilder.conjunction();
 
             // =====================================================
-            // Owner isolation
+            // Owner Isolation
+            // =====================================================
+            //
+            // New relationship:
+            //
+            // Tenant -> Unit -> Property -> Owner
+            //
+            // Temporary migration fallback:
+            //
+            // Tenant -> Property -> Owner
+            //
+            // This allows old tenant records to continue working
+            // until property_id is completely removed from Tenant.
             // =====================================================
 
-            predicate = criteriaBuilder.and(
-                    predicate,
+            Predicate unitOwnerPredicate =
+                    criteriaBuilder.equal(
+                            root.get("unit")
+                                 .get("property")
+                                 .get("owner"),
+                            owner);
+
+            Predicate propertyOwnerPredicate =
                     criteriaBuilder.equal(
                             root.get("property")
                                  .get("owner"),
-                            owner));
+                            owner);
+
+            Predicate ownerPredicate =
+                    criteriaBuilder.or(
+                            unitOwnerPredicate,
+                            propertyOwnerPredicate);
+
+            predicate = criteriaBuilder.and(
+                    predicate,
+                    ownerPredicate);
 
             // =====================================================
             // Search
+            // =====================================================
             //
             // Searches:
             // firstName

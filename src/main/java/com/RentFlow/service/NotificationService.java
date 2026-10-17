@@ -1,3 +1,4 @@
+
 package com.RentFlow.service;
 
 import java.util.List;
@@ -7,11 +8,9 @@ import com.RentFlow.enums.NotificationType;
 
 public interface NotificationService {
 
-    List<NotificationResponseDTO>
-    getMyNotifications();
+    List<NotificationResponseDTO> getMyNotifications();
 
-    List<NotificationResponseDTO>
-    getMyUnreadNotifications();
+    List<NotificationResponseDTO> getMyUnreadNotifications();
 
     long getUnreadCount();
 
@@ -19,14 +18,27 @@ public interface NotificationService {
 
     void markAllAsRead();
 
-    boolean notificationExists(
-            Long userId,
-            NotificationType type,
-            String message);
-    
+    /*
+     * Backward-compatible method for general notifications.
+     */
     void createNotification(
             Long userId,
             NotificationType type,
             String title,
+            String message);
+
+    /*
+     * Idempotent method for notifications tied to a stable event.
+     */
+    void createNotification(
+            Long userId,
+            NotificationType type,
+            String title,
+            String message,
+            String eventKey);
+
+    boolean notificationExists(
+            Long userId,
+            NotificationType type,
             String message);
 }

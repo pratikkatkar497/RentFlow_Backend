@@ -1,10 +1,8 @@
 package com.RentFlow.service;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-
 import com.RentFlow.dto.request.CreatePaymentRequestDTO;
 import com.RentFlow.dto.request.GeneratePaymentRequestDTO;
+import com.RentFlow.dto.request.MarkPaymentPaidRequestDTO;
 import com.RentFlow.dto.request.UpdatePaymentRequestDTO;
 import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.dto.response.PaymentResponseDTO;
@@ -81,7 +79,8 @@ public interface PaymentService {
     // =========================================================
 
     PaymentResponseDTO markPaymentAsPaid(
-            Long paymentId);
+            Long paymentId,
+            MarkPaymentPaidRequestDTO request);
 
     // =========================================================
     // OWNER - Get Payments By Status

@@ -2,6 +2,8 @@ package com.RentFlow.dto.response;
 
 import java.time.LocalDateTime;
 
+import com.RentFlow.enums.OrganizationStatus;
+
 public class OrganizationResponseDTO {
 
     private Long id;
@@ -12,7 +14,7 @@ public class OrganizationResponseDTO {
 
     private String slug;
 
-    private Boolean active;
+    private OrganizationStatus status;
 
     private Long ownerId;
 
@@ -59,12 +61,12 @@ public class OrganizationResponseDTO {
         this.slug = slug;
     }
 
-    public Boolean getActive() {
-        return active;
+    public OrganizationStatus getStatus() {
+        return status;
     }
 
-    public void setActive(Boolean active) {
-        this.active = active;
+    public void setStatus(OrganizationStatus status) {
+        this.status = status;
     }
 
     public Long getOwnerId() {

@@ -1,666 +1,1504 @@
 
 package com.RentFlow.service.Impl;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.stream.Collectors;
 
 import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.RentFlow.dto.request.CreateLeaseRequestDTO;
-import com.RentFlow.dto.request.LeaseFilterRequestDTO;
 import com.RentFlow.dto.request.UpdateLeaseRequestDTO;
 import com.RentFlow.dto.response.LeaseResponseDTO;
-import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.entity.Lease;
-import com.RentFlow.entity.Property;
+import com.RentFlow.entity.Organization;
 import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.Unit;
+import com.RentFlow.entity.UnitOwnership;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
 import com.RentFlow.enums.NotificationType;
-import com.RentFlow.enums.PropertyStatus;
+import com.RentFlow.enums.OrganizationStatus;
+import com.RentFlow.enums.RoleType;
 import com.RentFlow.enums.TenantStatus;
-import com.RentFlow.exception.AccessDeniedException;
+import com.RentFlow.enums.UnitOwnershipStatus;
+import com.RentFlow.enums.UnitStatus;
 import com.RentFlow.exception.BadRequestException;
 import com.RentFlow.exception.ResourceNotFoundException;
 import com.RentFlow.repository.LeaseRepository;
-import com.RentFlow.repository.PropertyRepository;
 import com.RentFlow.repository.TenantRepository;
+import com.RentFlow.repository.UnitOwnershipRepository;
+import com.RentFlow.repository.UnitRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.LeaseService;
-import com.RentFlow.service.NotificationService;
 import com.RentFlow.specification.LeaseSpecification;
 
 @Service
+@Transactional
 public class LeaseServiceImpl implements LeaseService {
 
     private final LeaseRepository leaseRepository;
-    private final PropertyRepository propertyRepository;
+
     private final TenantRepository tenantRepository;
+
+    private final UnitRepository unitRepository;
+
+    private final UnitOwnershipRepository unitOwnershipRepository;
+
     private final UserRepository userRepository;
+
     private final ModelMapper modelMapper;
-    private final NotificationService notificationService;
+    private final NotificationOutboxService notificationOutboxService;
 
     public LeaseServiceImpl(
             LeaseRepository leaseRepository,
             TenantRepository tenantRepository,
+            UnitRepository unitRepository,
+            UnitOwnershipRepository unitOwnershipRepository,
             UserRepository userRepository,
-            ModelMapper modelMapper,
-            PropertyRepository propertyRepository,
-            NotificationService notificationService) {
+            NotificationOutboxService notificationOutboxService,
+            ModelMapper modelMapper) {
 
         this.leaseRepository = leaseRepository;
-        this.propertyRepository = propertyRepository;
         this.tenantRepository = tenantRepository;
+        this.unitRepository = unitRepository;
+        this.unitOwnershipRepository = unitOwnershipRepository;
         this.userRepository = userRepository;
+        this.notificationOutboxService = notificationOutboxService;
         this.modelMapper = modelMapper;
-        this.notificationService = notificationService;
     }
 
     // =========================================================
-    // Get Current Logged-in User
-    // =========================================================
-
-    private User getCurrentUser() {
-
-        Authentication authentication =
-                SecurityContextHolder.getContext()
-                        .getAuthentication();
-
-        String email = authentication.getName();
-
-        return userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found"));
-    }
-
-    
-    private PageResponseDTO<LeaseResponseDTO> convertToPageResponse(
-            Page<Lease> leasePage) {
-
-        PageResponseDTO<LeaseResponseDTO> response =
-                new PageResponseDTO<>();
-
-        response.setContent(
-                leasePage.getContent()
-                        .stream()
-                        .map(this::convertToResponse)
-                        .collect(Collectors.toList())
-        );
-
-        response.setPageNumber(
-                leasePage.getNumber());
-
-        response.setPageSize(
-                leasePage.getSize());
-
-        response.setTotalElements(
-                leasePage.getTotalElements());
-
-        response.setTotalPages(
-                leasePage.getTotalPages());
-
-        response.setFirst(
-                leasePage.isFirst());
-
-        response.setLast(
-                leasePage.isLast());
-
-        return response;
-    }
-    
-    // =========================================================
-    // Create Lease
+    // CREATE LEASE
     // =========================================================
 
     @Override
-    @Transactional
     public LeaseResponseDTO createLease(
-            CreateLeaseRequestDTO request) {
+            CreateLeaseRequestDTO request,
+            String email) {
 
-        User owner = getCurrentUser();
+        User owner = getCurrentUser(email);
 
-        // Find Property
-        Property property =
-                propertyRepository.findById(
-                        request.getPropertyId())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Property not found"));
+        verifyOwner(owner);
 
-        // Check Property Ownership
-        if (!property.getOwner().getId()
-                .equals(owner.getId())) {
+        Organization organization =
+                getActiveOrganization(owner);
 
-            throw new AccessDeniedException(
-                    "You are not authorized to create a lease for this property.");
-        }
-
-        // Check Property Availability
-        if (property.getStatus()
-                != PropertyStatus.AVAILABLE) {
-
+        if (request == null) {
             throw new BadRequestException(
-                    "Property is not available for lease.");
+                    "Lease request is required");
         }
 
-        // Find Tenant
+        if (request.getUnitId() == null) {
+            throw new BadRequestException(
+                    "Unit is required");
+        }
+
+        if (request.getTenantId() == null) {
+            throw new BadRequestException(
+                    "Tenant is required");
+        }
+
+        validateLeaseDates(
+                request.getStartDate(),
+                request.getEndDate());
+
+        /*
+         * -----------------------------------------------------
+         * LOCK TENANT
+         * -----------------------------------------------------
+         *
+         * Lock the tenant before checking whether the tenant
+         * already has an active lease.
+         *
+         * This prevents concurrent requests from assigning
+         * the same tenant to multiple active leases.
+         */
         Tenant tenant =
-                tenantRepository.findById(
-                        request.getTenantId())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant not found"));
+                tenantRepository
+                        .findByIdForUpdate(
+                                request.getTenantId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant not found"));
 
-        // Check Tenant belongs to Property
-        if (!tenant.getProperty().getId()
-                .equals(property.getId())) {
-
-            throw new AccessDeniedException(
-                    "Tenant does not belong to this property.");
-        }
-
-        // Check Tenant Status
-        if (tenant.getStatus()
-                != TenantStatus.ACTIVE) {
+        if (tenant.getStatus() !=
+                TenantStatus.ACTIVE) {
 
             throw new BadRequestException(
-                    "Only active tenants can have a lease.");
+                    "Tenant is not active");
         }
 
-        // Check Date
-        if (!request.getEndDate()
-                .isAfter(request.getStartDate())) {
+        /*
+         * -----------------------------------------------------
+         * LOCK UNIT
+         * -----------------------------------------------------
+         *
+         * The unit is locked before checking its status and
+         * active lease.
+         */
+        Unit unit =
+                unitRepository
+                        .findByIdForUpdate(
+                                request.getUnitId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Unit not found"));
+
+        /*
+         * UnitOwnership is the authoritative authorization
+         * mechanism for the new unit-level architecture.
+         */
+        validateUnitOwnership(
+                unit,
+                owner,
+                organization);
+
+        /*
+         * Tenant must belong to the same property and,
+         * when already assigned, to the exact same unit.
+         */
+        validateTenantBelongsToUnit(
+                tenant,
+                unit);
+
+        /*
+         * Only AVAILABLE units can receive a new active lease.
+         */
+        if (unit.getStatus() !=
+                UnitStatus.AVAILABLE) {
 
             throw new BadRequestException(
-                    "End date must be after start date");
+                    "Unit is not available for lease");
         }
 
-        // Check Existing Active Lease
-        boolean activeLeaseExists =
-                leaseRepository.existsByPropertyAndStatus(
-                        property,
-                        LeaseStatus.ACTIVE);
-
-        if (activeLeaseExists) {
+        /*
+         * Recheck active lease after obtaining the lock.
+         */
+        if (leaseRepository
+                .existsByUnitAndStatus(
+                        unit,
+                        LeaseStatus.ACTIVE)) {
 
             throw new BadRequestException(
-                    "Property already has an active lease.");
+                    "Unit already has an active lease");
         }
 
-        // Create Lease
+        /*
+         * Tenant may have only one active lease.
+         */
+        if (leaseRepository
+                .findByTenantAndStatus(
+                        tenant,
+                        LeaseStatus.ACTIVE)
+                .isPresent()) {
+
+            throw new BadRequestException(
+                    "Tenant already has an active lease");
+        }
+
         Lease lease = new Lease();
 
-        lease.setProperty(property);
+        lease.setUnit(unit);
+
         lease.setTenant(tenant);
+
         lease.setMonthlyRent(
                 request.getMonthlyRent());
+
         lease.setSecurityDeposit(
                 request.getSecurityDeposit());
+
         lease.setStartDate(
                 request.getStartDate());
+
         lease.setEndDate(
                 request.getEndDate());
 
-        // New lease becomes ACTIVE
         lease.setStatus(
                 LeaseStatus.ACTIVE);
 
         Lease savedLease =
-                leaseRepository.save(lease);
+                leaseRepository.saveAndFlush(
+                        lease);
 
-        // Property becomes RENTED
-        property.setStatus(
-                PropertyStatus.RENTED);
+        /*
+         * IMPORTANT:
+         *
+         * Lease controls occupancy.
+         *
+         * Tenant creation does NOT make the unit occupied.
+         *
+         * Active lease -> OCCUPIED.
+         */
+        unit.setStatus(
+                UnitStatus.OCCUPIED);
 
-        propertyRepository.save(property);
+        unitRepository.saveAndFlush(
+                unit);
 
-        // Notify tenant
-        if (tenant.getUser() != null) {
-
-            notificationService.createNotification(
-                    tenant.getUser().getId(),
-                    NotificationType.LEASE_CREATED,
-                    "Lease Created",
-                    "A new lease has been created for property "
-                            + property.getPropertyName()
-                            + "."
-            );
-        }
-
-        return convertToResponse(savedLease);
+        return convertToResponse(
+                savedLease);
     }
 
     // =========================================================
-    // Get All Leases
-    // =========================================================
-
-    @Override
-    @Transactional(readOnly = true)
-    public PageResponseDTO<LeaseResponseDTO> getAllLeases(
-            int page,
-            int size,
-            String sortBy,
-            String direction,
-            LeaseStatus status) {
-
-        User owner = getCurrentUser();
-
-        if (page < 0) {
-            throw new BadRequestException(
-                    "Page number cannot be negative");
-        }
-
-        if (size <= 0) {
-            throw new BadRequestException(
-                    "Page size must be greater than zero");
-        }
-
-        if (size > 100) {
-            throw new BadRequestException(
-                    "Page size cannot be greater than 100");
-        }
-
-        if (sortBy == null || sortBy.trim().isEmpty()) {
-            sortBy = "id";
-        }
-
-        Sort sort;
-
-        if ("desc".equalsIgnoreCase(direction)) {
-
-            sort = Sort.by(sortBy).descending();
-
-        } else {
-
-            sort = Sort.by(sortBy).ascending();
-        }
-
-        Pageable pageable =
-                PageRequest.of(
-                        page,
-                        size,
-                        sort);
-
-        Page<Lease> leasePage;
-
-        if (status != null) {
-
-            leasePage =
-                    leaseRepository
-                            .findByPropertyOwnerAndStatus(
-                                    owner,
-                                    status,
-                                    pageable);
-
-        } else {
-
-            leasePage =
-                    leaseRepository
-                            .findByPropertyOwner(
-                                    owner,
-                                    pageable);
-        }
-
-        return convertToPageResponse(leasePage);
-    }
-
-    // =========================================================
-    // Get Lease By ID
+    // GET LEASE BY ID
     // =========================================================
 
     @Override
     @Transactional(readOnly = true)
     public LeaseResponseDTO getLeaseById(
-            Long leaseId) {
+            Long leaseId,
+            String email) {
 
-        User owner = getCurrentUser();
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        Organization organization =
+                getActiveOrganization(owner);
 
         Lease lease =
-                leaseRepository.findById(leaseId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Lease not found"));
+                leaseRepository
+                        .findById(leaseId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Lease not found"));
 
-        // Ownership Check
-        if (!lease.getProperty()
-                .getOwner()
-                .getId()
-                .equals(owner.getId())) {
+        validateLeaseOwnership(
+                lease,
+                owner,
+                organization);
 
-            throw new AccessDeniedException(
-                    "You are not authorized to access this lease.");
-        }
-
-        return convertToResponse(lease);
+        return convertToResponse(
+                lease);
     }
 
     // =========================================================
-    // Get My Leases
+    // GET ALL OWNER LEASES
     // =========================================================
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponseDTO<LeaseResponseDTO> getMyLeases(
-            int page,
-            int size,
-            String sortBy,
-            String direction) {
+    public Page<LeaseResponseDTO> getMyLeases(
+            String email,
+            Pageable pageable) {
 
-        User currentUser = getCurrentUser();
+        User owner = getCurrentUser(email);
 
-        Tenant tenant =
-                tenantRepository.findByUser(
-                        currentUser)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant profile not found"));
+        verifyOwner(owner);
 
-        if (page < 0) {
-            throw new BadRequestException(
-                    "Page number cannot be negative");
-        }
+        getActiveOrganization(owner);
 
-        if (size <= 0) {
-            throw new BadRequestException(
-                    "Page size must be greater than zero");
-        }
-        if (size > 100) {
-            throw new BadRequestException(
-                    "Page size cannot be greater than 100");
-        }
-
-        Sort sort;
-
-        if ("desc".equalsIgnoreCase(direction)) {
-
-            sort = Sort.by(sortBy).descending();
-
-        } else {
-
-            sort = Sort.by(sortBy).ascending();
-        }
-
-        Pageable pageable =
-                PageRequest.of(
-                        page,
-                        size,
-                        sort);
-
-        Page<Lease> leasePage =
-                leaseRepository.findByTenant(
-                        tenant,
+        Page<Lease> leases =
+                leaseRepository.findAll(
+                        LeaseSpecification.filterLeases(
+                                owner,
+                                null,
+                                null,
+                                null,
+                                null),
                         pageable);
 
-        return convertToPageResponse(leasePage);
+        return leases.map(
+                this::convertToResponse);
     }
 
     // =========================================================
-    // Update Lease
+    // GET LEASES BY STATUS
     // =========================================================
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
+    public Page<LeaseResponseDTO> getMyLeasesByStatus(
+            String email,
+            LeaseStatus status,
+            Pageable pageable) {
+
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        getActiveOrganization(owner);
+
+        if (status == null) {
+
+            throw new BadRequestException(
+                    "Lease status is required");
+        }
+
+        Page<Lease> leases =
+                leaseRepository.findAll(
+                        LeaseSpecification.filterLeases(
+                                owner,
+                                null,
+                                status,
+                                null,
+                                null),
+                        pageable);
+
+        return leases.map(
+                this::convertToResponse);
+    }
+
+
+    // =========================================================
+    // UPDATE LEASE
+    // =========================================================
+
+    @Override
     public LeaseResponseDTO updateLease(
             Long leaseId,
-            UpdateLeaseRequestDTO request) {
+            UpdateLeaseRequestDTO request,
+            String email) {
 
-        User owner = getCurrentUser();
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        Organization organization =
+                getActiveOrganization(owner);
+
+        if (request == null) {
+            throw new BadRequestException(
+                    "Lease update request is required");
+        }
 
         Lease lease =
-                leaseRepository.findById(leaseId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Lease not found"));
+                leaseRepository
+                        .findById(leaseId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Lease not found"));
 
-        // Ownership Check
-        if (!lease.getProperty()
-                .getOwner()
-                .getId()
-                .equals(owner.getId())) {
+        validateLeaseOwnership(
+                lease,
+                owner,
+                organization);
 
-            throw new AccessDeniedException(
-                    "You are not authorized to update this lease.");
-        }
-
-        // Cannot update terminated lease
-        if (lease.getStatus()
-                == LeaseStatus.TERMINATED) {
+        /*
+         * Historical leases must not be modified.
+         */
+        if (lease.getStatus() ==
+                LeaseStatus.TERMINATED) {
 
             throw new BadRequestException(
-                    "Terminated lease cannot be updated.");
+                    "Terminated lease cannot be updated");
         }
 
-        // Date Validation
-        if (!request.getEndDate()
-                .isAfter(request.getStartDate())) {
+        Unit currentUnit =
+                lease.getUnit();
 
-            throw new BadRequestException(
-                    "End date must be after start date");
-        }
-        
-        if (request.getMonthlyRent() == null ||
-                request.getMonthlyRent().compareTo(BigDecimal.ZERO) <= 0) {
+        Tenant currentTenant =
+                lease.getTenant();
 
-            throw new BadRequestException(
-                    "Monthly rent must be greater than zero.");
+        if (currentUnit == null) {
+            throw new ResourceNotFoundException(
+                    "Unit not found for lease");
         }
 
-        if (request.getSecurityDeposit() == null ||
-                request.getSecurityDeposit().compareTo(BigDecimal.ZERO) < 0) {
-
-            throw new BadRequestException(
-                    "Security deposit cannot be negative.");
+        if (currentTenant == null) {
+            throw new ResourceNotFoundException(
+                    "Tenant not found for lease");
         }
 
-        // Update Fields
-        lease.setMonthlyRent(
-                request.getMonthlyRent());
+        /*
+         * -----------------------------------------------------
+         * TENANT LOCK
+         * -----------------------------------------------------
+         *
+         * Lock the tenant involved in this lease update.
+         *
+         * If tenant is changed, the new tenant will also be
+         * locked below.
+         */
+        Tenant lockedCurrentTenant =
+                tenantRepository
+                        .findByIdForUpdate(
+                                currentTenant.getId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant not found"));
 
-        lease.setSecurityDeposit(
-                request.getSecurityDeposit());
+        currentTenant =
+                lockedCurrentTenant;
 
-        lease.setStartDate(
-                request.getStartDate());
+        /*
+         * -----------------------------------------------------
+         * UNIT CHANGE
+         * -----------------------------------------------------
+         *
+         * If changing the unit, lock BOTH units.
+         *
+         * Locks are acquired in deterministic ID order to
+         * reduce deadlock risk when two transactions move
+         * leases between the same units.
+         */
+        if (request.getUnitId() != null &&
+                !request.getUnitId()
+                        .equals(currentUnit.getId())) {
 
-        lease.setEndDate(
-                request.getEndDate());
+            Long currentUnitId =
+                    currentUnit.getId();
+
+            Long newUnitId =
+                    request.getUnitId();
+
+            Unit firstLockedUnit;
+
+            Unit secondLockedUnit;
+
+            if (currentUnitId < newUnitId) {
+
+                firstLockedUnit =
+                        lockUnit(currentUnitId);
+
+                secondLockedUnit =
+                        lockUnit(newUnitId);
+
+            } else {
+
+                firstLockedUnit =
+                        lockUnit(newUnitId);
+
+                secondLockedUnit =
+                        lockUnit(currentUnitId);
+            }
+
+            Unit newUnit;
+
+            if (firstLockedUnit.getId()
+                    .equals(newUnitId)) {
+
+                newUnit =
+                        firstLockedUnit;
+
+            } else {
+
+                newUnit =
+                        secondLockedUnit;
+            }
+
+            /*
+             * The current unit is also locked because one of
+             * the two locked units is the existing unit.
+             */
+            if (firstLockedUnit.getId()
+                    .equals(currentUnitId)) {
+
+                currentUnit =
+                        firstLockedUnit;
+
+            } else {
+
+                currentUnit =
+                        secondLockedUnit;
+            }
+
+            validateUnitOwnership(
+                    newUnit,
+                    owner,
+                    organization);
+
+            if (newUnit.getStatus() !=
+                    UnitStatus.AVAILABLE) {
+
+                throw new BadRequestException(
+                        "New unit is not available");
+            }
+
+            if (leaseRepository
+                    .existsByUnitAndStatus(
+                            newUnit,
+                            LeaseStatus.ACTIVE)) {
+
+                throw new BadRequestException(
+                        "New unit already has an active lease");
+            }
+
+            /*
+             * Existing tenant must be valid for the new unit.
+             */
+            validateTenantBelongsToUnit(
+                    currentTenant,
+                    newUnit);
+
+            /*
+             * Old unit becomes AVAILABLE.
+             */
+            currentUnit.setStatus(
+                    UnitStatus.AVAILABLE);
+
+            /*
+             * New unit becomes OCCUPIED.
+             */
+            newUnit.setStatus(
+                    UnitStatus.OCCUPIED);
+
+            lease.setUnit(newUnit);
+
+            unitRepository.saveAndFlush(
+                    currentUnit);
+
+            unitRepository.saveAndFlush(
+                    newUnit);
+
+            currentUnit = newUnit;
+        }
+
+        /*
+         * -----------------------------------------------------
+         * TENANT CHANGE
+         * -----------------------------------------------------
+         */
+        if (request.getTenantId() != null &&
+                !request.getTenantId()
+                        .equals(currentTenant.getId())) {
+
+            /*
+             * Lock the new tenant before checking active lease.
+             */
+            Tenant newTenant =
+                    tenantRepository
+                            .findByIdForUpdate(
+                                    request.getTenantId())
+                            .orElseThrow(() ->
+                                    new ResourceNotFoundException(
+                                            "Tenant not found"));
+
+            if (newTenant.getStatus() !=
+                    TenantStatus.ACTIVE) {
+
+                throw new BadRequestException(
+                        "Tenant is not active");
+            }
+
+            validateTenantBelongsToUnit(
+                    newTenant,
+                    currentUnit);
+
+            if (leaseRepository
+                    .findByTenantAndStatus(
+                            newTenant,
+                            LeaseStatus.ACTIVE)
+                    .isPresent()) {
+
+                throw new BadRequestException(
+                        "Tenant already has an active lease");
+            }
+
+            lease.setTenant(
+                    newTenant);
+        }
+
+        /*
+         * -----------------------------------------------------
+         * MONTHLY RENT
+         * -----------------------------------------------------
+         */
+        if (request.getMonthlyRent() != null) {
+
+            if (request.getMonthlyRent()
+                    .signum() < 0) {
+
+                throw new BadRequestException(
+                        "Monthly rent cannot be negative");
+            }
+
+            lease.setMonthlyRent(
+                    request.getMonthlyRent());
+        }
+
+        /*
+         * -----------------------------------------------------
+         * SECURITY DEPOSIT
+         * -----------------------------------------------------
+         */
+        if (request.getSecurityDeposit() != null) {
+
+            if (request.getSecurityDeposit()
+                    .signum() < 0) {
+
+                throw new BadRequestException(
+                        "Security deposit cannot be negative");
+            }
+
+            lease.setSecurityDeposit(
+                    request.getSecurityDeposit());
+        }
+
+        /*
+         * -----------------------------------------------------
+         * START DATE
+         * -----------------------------------------------------
+         */
+        if (request.getStartDate() != null) {
+
+            lease.setStartDate(
+                    request.getStartDate());
+        }
+
+        /*
+         * -----------------------------------------------------
+         * END DATE
+         * -----------------------------------------------------
+         */
+        if (request.getEndDate() != null) {
+
+            lease.setEndDate(
+                    request.getEndDate());
+        }
+
+        validateLeaseDates(
+                lease.getStartDate(),
+                lease.getEndDate());
 
         Lease updatedLease =
-                leaseRepository.save(lease);
+                leaseRepository.saveAndFlush(
+                        lease);
 
-        return convertToResponse(updatedLease);
+        return convertToResponse(
+                updatedLease);
     }
 
     // =========================================================
-    // Activate Lease
+    // ACTIVATE LEASE
     // =========================================================
 
     @Override
-    @Transactional
     public LeaseResponseDTO activateLease(
-            Long leaseId) {
+            Long leaseId,
+            String email) {
 
-        User owner = getCurrentUser();
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        Organization organization =
+                getActiveOrganization(owner);
 
         Lease lease =
-                leaseRepository.findById(leaseId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Lease not found"));
+                leaseRepository
+                        .findById(leaseId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Lease not found"));
 
-        // Ownership Check
-        if (!lease.getProperty()
-                .getOwner()
-                .getId()
-                .equals(owner.getId())) {
+        validateLeaseOwnership(
+                lease,
+                owner,
+                organization);
 
-            throw new AccessDeniedException(
-                    "You are not authorized to activate this lease.");
-        }
-
-        // Tenant must be ACTIVE
-        if (lease.getTenant().getStatus()
-                != TenantStatus.ACTIVE) {
+        if (lease.getStatus() ==
+                LeaseStatus.ACTIVE) {
 
             throw new BadRequestException(
-                    "Inactive tenant cannot have an active lease.");
+                    "Lease is already active");
         }
 
-        // Check another active lease
-        boolean activeLeaseExists =
-                leaseRepository.existsByPropertyAndStatus(
-                        lease.getProperty(),
-                        LeaseStatus.ACTIVE);
-
-        if (activeLeaseExists
-                && lease.getStatus()
-                != LeaseStatus.ACTIVE) {
+        if (lease.getStatus() ==
+                LeaseStatus.TERMINATED) {
 
             throw new BadRequestException(
-                    "Property already has an active lease.");
+                    "Terminated lease cannot be activated");
         }
+
+        Unit unit =
+                lease.getUnit();
+
+        Tenant tenant =
+                lease.getTenant();
+
+        if (unit == null) {
+            throw new ResourceNotFoundException(
+                    "Unit not found for lease");
+        }
+
+        if (tenant == null) {
+            throw new ResourceNotFoundException(
+                    "Tenant not found for lease");
+        }
+
+        /*
+         * Lock tenant first.
+         */
+        Tenant lockedTenant =
+                tenantRepository
+                        .findByIdForUpdate(
+                                tenant.getId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant not found"));
+
+        /*
+         * Lock unit after tenant.
+         */
+        Unit lockedUnit =
+                unitRepository
+                        .findByIdForUpdate(
+                                unit.getId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Unit not found"));
+
+        validateUnitOwnership(
+                lockedUnit,
+                owner,
+                organization);
+
+        if (lockedTenant.getStatus() !=
+                TenantStatus.ACTIVE) {
+
+            throw new BadRequestException(
+                    "Tenant is not active");
+        }
+
+        if (lockedUnit.getStatus() !=
+                UnitStatus.AVAILABLE) {
+
+            throw new BadRequestException(
+                    "Unit is not available");
+        }
+
+        /*
+         * Recheck active lease after locking.
+         */
+        if (leaseRepository
+                .existsByUnitAndStatus(
+                        lockedUnit,
+                        LeaseStatus.ACTIVE)) {
+
+            throw new BadRequestException(
+                    "Unit already has an active lease");
+        }
+
+        if (leaseRepository
+                .findByTenantAndStatus(
+                        lockedTenant,
+                        LeaseStatus.ACTIVE)
+                .isPresent()) {
+
+            throw new BadRequestException(
+                    "Tenant already has an active lease");
+        }
+
+        validateTenantBelongsToUnit(
+                lockedTenant,
+                lockedUnit);
+
+        validateLeaseDates(
+                lease.getStartDate(),
+                lease.getEndDate());
+
+        lease.setTenant(
+                lockedTenant);
+
+        lease.setUnit(
+                lockedUnit);
 
         lease.setStatus(
                 LeaseStatus.ACTIVE);
 
-        Lease updatedLease =
-                leaseRepository.save(lease);
+        /*
+         * Active lease means occupied.
+         */
+        lockedUnit.setStatus(
+                UnitStatus.OCCUPIED);
 
-        // Property becomes RENTED
-        Property property =
-                lease.getProperty();
+        unitRepository.saveAndFlush(
+                lockedUnit);
 
-        property.setStatus(
-                PropertyStatus.RENTED);
+        Lease activatedLease =
+                leaseRepository.saveAndFlush(
+                        lease);
 
-        propertyRepository.save(property);
-
-     // Notify tenant
-     Tenant tenant = lease.getTenant();
-
-     if (tenant.getUser() != null) {
-
-         notificationService.createNotification(
-                 tenant.getUser().getId(),
-                 NotificationType.LEASE_ACTIVATED,
-                 "Lease Activated",
-                 "Your lease for property "
-                         + property.getPropertyName()
-                         + " has been activated."
-         );
-     }
-
-     return convertToResponse(updatedLease);
+        return convertToResponse(
+                activatedLease);
     }
+    
+    
+    
+    
+    
+    @Override
+    @Transactional
+    public void updateExpiredLeases() {
 
-    // =========================================================
-    // Terminate Lease
-    // =========================================================
+        LocalDate today = LocalDate.now();
+
+        List<Lease> expiredCandidates =
+                leaseRepository.findByStatusAndEndDateBefore(
+                        LeaseStatus.ACTIVE,
+                        today);
+
+        for (Lease candidate : expiredCandidates) {
+
+            if (candidate.getUnit() == null
+                    || candidate.getUnit().getId() == null) {
+                continue;
+            }
+
+            // Serialize lifecycle changes for this unit.
+            Unit lockedUnit =
+                    unitRepository.findByIdForUpdate(
+                            candidate.getUnit().getId())
+                            .orElse(null);
+
+            if (lockedUnit == null) {
+                continue;
+            }
+
+            // Re-read and validate after acquiring the unit lock.
+            Lease lease =
+                    leaseRepository.findById(candidate.getId())
+                            .orElse(null);
+
+            if (lease == null
+                    || lease.getStatus() != LeaseStatus.ACTIVE
+                    || lease.getEndDate() == null
+                    || !lease.getEndDate().isBefore(today)) {
+                continue;
+            }
+
+            lease.setStatus(LeaseStatus.EXPIRED);
+            leaseRepository.saveAndFlush(lease);
+
+            // Do not mark a unit available if another active lease
+            // still exists, or overwrite a maintenance/inactive state.
+            boolean anotherActiveLeaseExists =
+                    leaseRepository.existsByUnitAndStatus(
+                            lockedUnit,
+                            LeaseStatus.ACTIVE);
+
+            if (!anotherActiveLeaseExists
+                    && lockedUnit.getStatus() == UnitStatus.OCCUPIED) {
+
+                lockedUnit.setStatus(UnitStatus.AVAILABLE);
+                unitRepository.saveAndFlush(lockedUnit);
+            }
+        }
+    }
 
     @Override
     @Transactional
-    public LeaseResponseDTO terminateLease(
-            Long leaseId) {
+    public void sendLeaseExpiryNotifications() {
 
-        User owner = getCurrentUser();
+        LocalDate today = LocalDate.now();
 
-        Lease lease =
-                leaseRepository.findById(leaseId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Lease not found"));
+        int[] reminderDays = {30, 7, 1};
 
-        // Ownership Check
-        if (!lease.getProperty()
-                .getOwner()
-                .getId()
-                .equals(owner.getId())) {
+        for (int days : reminderDays) {
 
-            throw new AccessDeniedException(
-                    "You are not authorized to terminate this lease.");
+            LocalDate targetDate = today.plusDays(days);
+
+            List<Lease> leases =
+                    leaseRepository.findByStatusAndEndDate(
+                            LeaseStatus.ACTIVE,
+                            targetDate);
+
+            for (Lease lease : leases) {
+
+                if (lease.getUnit() == null
+                        || lease.getUnit().getProperty() == null) {
+                    continue;
+                }
+
+                String unitNumber =
+                        lease.getUnit().getUnitNumber();
+
+                String propertyName =
+                        lease.getUnit().getProperty().getPropertyName();
+
+                String title = "Lease expiry reminder";
+
+                String message =
+                        "The lease for unit " + unitNumber
+                        + " at " + propertyName
+                        + " expires in " + days
+                        + (days == 1 ? " day." : " days.");
+
+                // Notify the tenant's linked user account, if present.
+                if (lease.getTenant() != null
+                        && lease.getTenant().getUser() != null
+                        && lease.getTenant().getUser().getId() != null) {
+
+                    Long tenantUserId =
+                            lease.getTenant().getUser().getId();
+
+                    notificationOutboxService.enqueue(
+                            "lease-expiry-" + lease.getId()
+                                    + "-" + days + "-tenant",
+                            tenantUserId,
+                            NotificationType.LEASE_EXPIRING,
+                            title,
+                            message);
+                }
+
+                // Notify the legacy property owner, if present.
+                if (lease.getUnit().getProperty().getOwner() != null
+                        && lease.getUnit().getProperty()
+                                .getOwner().getId() != null) {
+
+                    Long ownerUserId =
+                            lease.getUnit().getProperty()
+                                    .getOwner().getId();
+
+                    notificationOutboxService.enqueue(
+                            "lease-expiry-" + lease.getId()
+                                    + "-" + days + "-owner",
+                            ownerUserId,
+                            NotificationType.LEASE_EXPIRING,
+                            title,
+                            message);
+                }
+            }
         }
-
-        // Check status
-        if (lease.getStatus()
-                != LeaseStatus.ACTIVE) {
-
-            throw new BadRequestException(
-                    "Only active leases can be terminated.");
-        }
-
-        // Terminate Lease
-        lease.setStatus(
-                LeaseStatus.TERMINATED);
-
-        Lease terminatedLease =
-                leaseRepository.save(lease);
-
-        // Property becomes AVAILABLE
-        Property property =
-                lease.getProperty();
-
-        property.setStatus(
-                PropertyStatus.AVAILABLE);
-
-        propertyRepository.save(property);
-
-     // Notify tenant
-     Tenant tenant = lease.getTenant();
-
-     if (tenant.getUser() != null) {
-
-         notificationService.createNotification(
-                 tenant.getUser().getId(),
-                 NotificationType.LEASE_TERMINATED,
-                 "Lease Terminated",
-                 "Your lease for property "
-                         + property.getPropertyName()
-                         + " has been terminated."
-         );
-     }
-
-     return convertToResponse(
-             terminatedLease);
     }
 
     // =========================================================
-    // Convert Entity → Response DTO
+    // TERMINATE LEASE
+    // =========================================================
+
+    @Override
+    public LeaseResponseDTO terminateLease(
+            Long leaseId,
+            String email) {
+
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        Organization organization =
+                getActiveOrganization(owner);
+
+        Lease lease =
+                leaseRepository
+                        .findById(leaseId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Lease not found"));
+
+        validateLeaseOwnership(
+                lease,
+                owner,
+                organization);
+
+        if (lease.getStatus() !=
+                LeaseStatus.ACTIVE) {
+
+            throw new BadRequestException(
+                    "Only active leases can be terminated");
+        }
+
+        Unit unit =
+                lease.getUnit();
+
+        Tenant tenant =
+                lease.getTenant();
+
+        if (unit == null) {
+            throw new ResourceNotFoundException(
+                    "Unit not found for lease");
+        }
+
+        if (tenant == null) {
+            throw new ResourceNotFoundException(
+                    "Tenant not found for lease");
+        }
+
+        /*
+         * Lock tenant first.
+         */
+        Tenant lockedTenant =
+                tenantRepository
+                        .findByIdForUpdate(
+                                tenant.getId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant not found"));
+
+        /*
+         * Lock unit second.
+         */
+        Unit lockedUnit =
+                unitRepository
+                        .findByIdForUpdate(
+                                unit.getId())
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Unit not found"));
+
+        validateUnitOwnership(
+                lockedUnit,
+                owner,
+                organization);
+
+        /*
+         * The lease being terminated is the active lease
+         * responsible for occupancy.
+         */
+        lease.setStatus(
+                LeaseStatus.TERMINATED);
+
+        /*
+         * No active lease remains for this unit.
+         *
+         * Therefore it becomes AVAILABLE.
+         */
+        lockedUnit.setStatus(
+                UnitStatus.AVAILABLE);
+
+        unitRepository.saveAndFlush(
+                lockedUnit);
+
+        Lease terminatedLease =
+                leaseRepository.saveAndFlush(
+                        lease);
+
+        return convertToResponse(
+                terminatedLease);
+    }
+
+    // =========================================================
+    // GET TENANT LEASES
+    // =========================================================
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<LeaseResponseDTO> getTenantLeases(
+            String email,
+            Pageable pageable) {
+
+        User user =
+                getCurrentUser(email);
+
+        Tenant tenant =
+                tenantRepository
+                        .findByUser(user)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant profile not found"));
+
+        Page<Lease> leases =
+                leaseRepository
+                        .findByTenant(
+                                tenant,
+                                pageable);
+
+        return leases.map(
+                this::convertToResponse);
+    }
+
+    // =========================================================
+    // GET ACTIVE TENANT LEASE
+    // =========================================================
+
+    @Override
+    @Transactional(readOnly = true)
+    public LeaseResponseDTO getMyActiveLease(
+            String email) {
+
+        User user =
+                getCurrentUser(email);
+
+        Tenant tenant =
+                tenantRepository
+                        .findByUser(user)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Tenant profile not found"));
+
+        Lease lease =
+                leaseRepository
+                        .findByTenantAndStatus(
+                                tenant,
+                                LeaseStatus.ACTIVE)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Active lease not found"));
+
+        return convertToResponse(
+                lease);
+    }
+
+    // =========================================================
+    // FILTER LEASES
+    // =========================================================
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<LeaseResponseDTO> filterLeases(
+            String email,
+            String search,
+            LeaseStatus status,
+            LocalDate startDate,
+            LocalDate endDate,
+            Pageable pageable) {
+
+        User owner = getCurrentUser(email);
+
+        verifyOwner(owner);
+
+        getActiveOrganization(owner);
+
+        Page<Lease> leases =
+                leaseRepository.findAll(
+                        LeaseSpecification.filterLeases(
+                                owner,
+                                search,
+                                status,
+                                startDate,
+                                endDate),
+                        pageable);
+
+        return leases.map(
+                this::convertToResponse);
+    }
+
+    // =========================================================
+    // LOCK UNIT
+    // =========================================================
+    //
+    // Used by unit-change logic.
+    //
+    // All unit locks are obtained through the repository's
+    // PESSIMISTIC_WRITE query.
+    // =========================================================
+
+    private Unit lockUnit(
+            Long unitId) {
+
+        if (unitId == null) {
+
+            throw new BadRequestException(
+                    "Unit is required");
+        }
+
+        return unitRepository
+                .findByIdForUpdate(unitId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Unit not found"));
+    }
+
+    // =========================================================
+    // CURRENT USER
+    // =========================================================
+
+    private User getCurrentUser(
+            String email) {
+
+        if (email == null ||
+                email.trim().isEmpty()) {
+
+            throw new AccessDeniedException(
+                    "User is not authenticated");
+        }
+
+        return userRepository
+                .findByEmail(email)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "User not found"));
+    }
+
+    // =========================================================
+    // OWNER VALIDATION
+    // =========================================================
+
+    private void verifyOwner(
+            User user) {
+
+        if (user == null ||
+                user.getRole() == null ||
+                user.getRole().getName()
+                        != RoleType.OWNER) {
+
+            throw new AccessDeniedException(
+                    "Only an owner can manage leases");
+        }
+    }
+
+    // =========================================================
+    // ACTIVE ORGANIZATION
+    // =========================================================
+
+    private Organization getActiveOrganization(
+            User user) {
+
+        Organization organization =
+                user.getOrganization();
+
+        if (organization == null) {
+
+            throw new BadRequestException(
+                    "User is not associated with an organization");
+        }
+
+        if (organization.getStatus()
+                != OrganizationStatus.ACTIVE) {
+
+            throw new BadRequestException(
+                    "Organization is not active");
+        }
+
+        return organization;
+    }
+
+    // =========================================================
+    // UNIT OWNERSHIP VALIDATION
+    // =========================================================
+
+    private void validateUnitOwnership(
+            Unit unit,
+            User user,
+            Organization organization) {
+
+        if (unit == null) {
+
+            throw new ResourceNotFoundException(
+                    "Unit not found");
+        }
+
+        if (user == null) {
+
+            throw new AccessDeniedException(
+                    "User is not authenticated");
+        }
+
+        if (organization == null) {
+
+            throw new BadRequestException(
+                    "Organization is required");
+        }
+
+        /*
+         * UnitOwnership is authoritative for unit-level
+         * ownership.
+         */
+        UnitOwnership ownership =
+                unitOwnershipRepository
+                        .findByUnitAndUserAndStatus(
+                                unit,
+                                user,
+                                UnitOwnershipStatus.ACTIVE)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Unit not found"));
+
+        /*
+         * Defense-in-depth organization isolation.
+         */
+        if (ownership.getOrganization() == null ||
+                ownership.getOrganization().getId() == null ||
+                !ownership.getOrganization()
+                        .getId()
+                        .equals(
+                                organization.getId())) {
+
+            throw new ResourceNotFoundException(
+                    "Unit not found");
+        }
+    }
+
+    // =========================================================
+    // LEASE OWNERSHIP VALIDATION
+    // =========================================================
+
+    private void validateLeaseOwnership(
+            Lease lease,
+            User user,
+            Organization organization) {
+
+        if (lease == null ||
+                lease.getUnit() == null) {
+
+            throw new ResourceNotFoundException(
+                    "Lease not found");
+        }
+
+        validateUnitOwnership(
+                lease.getUnit(),
+                user,
+                organization);
+    }
+
+    // =========================================================
+    // TENANT / UNIT VALIDATION
+    // =========================================================
+
+    private void validateTenantBelongsToUnit(
+            Tenant tenant,
+            Unit unit) {
+
+        if (tenant == null) {
+
+            throw new ResourceNotFoundException(
+                    "Tenant not found");
+        }
+
+        if (unit == null ||
+                unit.getProperty() == null) {
+
+            throw new ResourceNotFoundException(
+                    "Unit property not found");
+        }
+
+        Long tenantPropertyId = null;
+
+        /*
+         * NEW ARCHITECTURE:
+         *
+         * Tenant -> Unit -> Property
+         */
+        if (tenant.getUnit() != null &&
+                tenant.getUnit().getProperty() != null) {
+
+            tenantPropertyId =
+                    tenant.getUnit()
+                            .getProperty()
+                            .getId();
+        }
+
+        /*
+         * LEGACY MIGRATION FALLBACK:
+         *
+         * Existing tenant records may still have property_id.
+         */
+        if (tenantPropertyId == null &&
+                tenant.getProperty() != null) {
+
+            tenantPropertyId =
+                    tenant.getProperty().getId();
+        }
+
+        Long unitPropertyId =
+                unit.getProperty().getId();
+
+        if (tenantPropertyId == null ||
+                unitPropertyId == null ||
+                !tenantPropertyId.equals(
+                        unitPropertyId)) {
+
+            throw new BadRequestException(
+                    "Tenant does not belong to this property");
+        }
+
+        /*
+         * If the tenant is already assigned to another unit,
+         * it cannot be leased into this unit.
+         */
+        if (tenant.getUnit() != null &&
+                tenant.getUnit().getId() != null &&
+                !tenant.getUnit()
+                        .getId()
+                        .equals(unit.getId())) {
+
+            throw new BadRequestException(
+                    "Tenant is assigned to another unit");
+        }
+    }
+
+    // =========================================================
+    // LEASE DATE VALIDATION
+    // =========================================================
+
+    private void validateLeaseDates(
+            LocalDate startDate,
+            LocalDate endDate) {
+
+        if (startDate == null ||
+                endDate == null) {
+
+            throw new BadRequestException(
+                    "Lease start date and end date are required");
+        }
+
+        if (endDate.isBefore(startDate)) {
+
+            throw new BadRequestException(
+                    "Lease end date cannot be before start date");
+        }
+    }
+
+    // =========================================================
+    // RESPONSE MAPPING
     // =========================================================
 
     private LeaseResponseDTO convertToResponse(
             Lease lease) {
 
+        if (lease == null) {
+
+            throw new ResourceNotFoundException(
+                    "Lease not found");
+        }
+
         LeaseResponseDTO response =
-                new LeaseResponseDTO();
+                modelMapper.map(
+                        lease,
+                        LeaseResponseDTO.class);
 
         response.setId(
                 lease.getId());
 
-        response.setPropertyId(
-                lease.getProperty().getId());
+        Unit unit =
+                lease.getUnit();
 
-        response.setPropertyName(
-                lease.getProperty()
-                        .getPropertyName());
+        if (unit != null) {
 
-        response.setTenantId(
-                lease.getTenant().getId());
+            response.setUnitId(
+                    unit.getId());
 
-        response.setTenantName(
-                lease.getTenant().getFirstName()
-                        + " "
-                        + lease.getTenant().getLastName());
+            response.setUnitNumber(
+                    unit.getUnitNumber());
+
+            response.setFloorNumber(
+                    unit.getFloorNumber());
+
+            if (unit.getProperty() != null) {
+
+                response.setPropertyId(
+                        unit.getProperty().getId());
+
+                response.setPropertyName(
+                        unit.getProperty()
+                                .getPropertyName());
+            }
+        }
+
+        Tenant tenant =
+                lease.getTenant();
+
+        if (tenant != null) {
+
+            response.setTenantId(
+                    tenant.getId());
+
+            String firstName =
+                    tenant.getFirstName() == null
+                            ? ""
+                            : tenant.getFirstName().trim();
+
+            String lastName =
+                    tenant.getLastName() == null
+                            ? ""
+                            : tenant.getLastName().trim();
+
+            response.setTenantName(
+                    (firstName + " " + lastName)
+                            .trim());
+
+            response.setTenantEmail(
+                    tenant.getEmail());
+
+            response.setTenantPhone(
+                    tenant.getPhone());
+        }
 
         response.setMonthlyRent(
                 lease.getMonthlyRent());
@@ -679,324 +1517,4 @@ public class LeaseServiceImpl implements LeaseService {
 
         return response;
     }
-
-    // =========================================================
-    // Get My Active Lease
-    // =========================================================
-
-    @Override
-    @Transactional(readOnly = true)
-    public LeaseResponseDTO getMyLease() {
-
-        User currentUser = getCurrentUser();
-
-        Tenant tenant =
-                tenantRepository.findByUser(
-                        currentUser)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant profile not found"));
-
-        Lease lease =
-                leaseRepository
-                        .findByTenantAndStatus(
-                                tenant,
-                                LeaseStatus.ACTIVE)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Active lease not found"));
-
-        return convertToResponse(lease);
-    }
-    
- // =========================================================
- // SEARCH + FILTER + PAGINATION + SORTING
- // =========================================================
-
- @Override
- @Transactional(readOnly = true)
- public PageResponseDTO<LeaseResponseDTO> filterLeases(
-         LeaseFilterRequestDTO request,
-         int page,
-         int size,
-         String sortBy,
-         String direction) {
-
-     User owner = getCurrentUser();
-
-     // =========================================================
-     // Validate Pagination
-     // =========================================================
-
-     if (page < 0) {
-
-         throw new BadRequestException(
-                 "Page number cannot be negative");
-     }
-
-     if (size <= 0) {
-
-         throw new BadRequestException(
-                 "Page size must be greater than zero");
-     }
-
-     if (size > 100) {
-
-         throw new BadRequestException(
-                 "Page size cannot be greater than 100");
-     }
-
-     // =========================================================
-     // Default Sorting
-     // =========================================================
-
-     if (sortBy == null ||
-    	        sortBy.trim().isEmpty()) {
-
-    	    sortBy = "id";
-    	}
-
-    	validateLeaseSortField(sortBy);
-
-     if (direction == null ||
-             direction.trim().isEmpty()) {
-
-         direction = "desc";
-     }
-
-     Sort sort;
-
-     if ("desc".equalsIgnoreCase(direction)) {
-
-         sort = Sort.by(sortBy)
-                 .descending();
-
-     } else if ("asc".equalsIgnoreCase(direction)) {
-
-         sort = Sort.by(sortBy)
-                 .ascending();
-
-     } else {
-
-         throw new BadRequestException(
-                 "Sort direction must be 'asc' or 'desc'");
-     }
-
-     Pageable pageable =
-             PageRequest.of(
-                     page,
-                     size,
-                     sort);
-
-     // =========================================================
-     // Validate Rent Range
-     // =========================================================
-
-     if (request.getMinRent() != null &&
-             request.getMaxRent() != null) {
-
-         if (request.getMinRent()
-                 .compareTo(
-                         request.getMaxRent()) > 0) {
-
-             throw new BadRequestException(
-                     "Minimum rent cannot be greater than maximum rent");
-         }
-     }
-
-     // =========================================================
-     // Validate Start Date Range
-     // =========================================================
-
-     if (request.getStartDateFrom() != null &&
-             request.getStartDateTo() != null) {
-
-         if (request.getStartDateFrom()
-                 .isAfter(
-                         request.getStartDateTo())) {
-
-             throw new BadRequestException(
-                     "Start date from cannot be after start date to");
-         }
-     }
-
-     // =========================================================
-     // Validate End Date Range
-     // =========================================================
-
-     if (request.getEndDateFrom() != null &&
-             request.getEndDateTo() != null) {
-
-         if (request.getEndDateFrom()
-                 .isAfter(
-                         request.getEndDateTo())) {
-
-             throw new BadRequestException(
-                     "End date from cannot be after end date to");
-         }
-     }
-
-     
-     // =========================================================
-     // Build Specification
-     // =========================================================
-
-     Page<Lease> leasePage =
-             leaseRepository.findAll(
-                     LeaseSpecification.filterLeases(
-                             owner,
-                             request.getSearch(),
-                             request.getPropertyId(),
-                             request.getTenantId(),
-                             request.getStatus(),
-                             request.getMinRent(),
-                             request.getMaxRent(),
-                             request.getStartDateFrom(),
-                             request.getStartDateTo(),
-                             request.getEndDateFrom(),
-                             request.getEndDateTo()),
-                     pageable);
-
-     // =========================================================
-     // Convert Page
-     // =========================================================
-
-     return convertToPageResponse(
-             leasePage);
- }
- 
- private void validateLeaseSortField(
-	        String sortBy) {
-
-	    if (!sortBy.equals("id")
-	            && !sortBy.equals("monthlyRent")
-	            && !sortBy.equals("securityDeposit")
-	            && !sortBy.equals("startDate")
-	            && !sortBy.equals("endDate")
-	            && !sortBy.equals("status")) {
-
-	        throw new BadRequestException(
-	                "Invalid lease sort field: " + sortBy);
-	    }
-	}
-
-//=========================================================
-//AUTOMATIC LEASE EXPIRY
-//=========================================================
-
-@Override
-@Transactional
-public void updateExpiredLeases() {
-
-  LocalDate today = LocalDate.now();
-
-  // Find all ACTIVE leases whose end date has passed
-  List<Lease> expiredLeases =
-          leaseRepository.findByStatusAndEndDateBefore(
-                  LeaseStatus.ACTIVE,
-                  today);
-
-  for (Lease lease : expiredLeases) {
-
-      // Change lease status to EXPIRED
-      lease.setStatus(LeaseStatus.EXPIRED);
-
-      // Make the property available again
-      Property property = lease.getProperty();
-
-      if (property != null
-              && property.getStatus() == PropertyStatus.RENTED) {
-
-          property.setStatus(PropertyStatus.AVAILABLE);
-
-          propertyRepository.save(property);
-      }
-
-      leaseRepository.save(lease);
-  }
 }
-
-//=========================================================
-//LEASE EXPIRY NOTIFICATIONS
-//=========================================================
-
-@Override
-@Transactional
-public void sendLeaseExpiryNotifications() {
-
- LocalDate today = LocalDate.now();
-
- List<Lease> activeLeases =
-         leaseRepository.findByStatus(
-                 LeaseStatus.ACTIVE);
-
- for (Lease lease : activeLeases) {
-
-     if (lease.getEndDate() == null) {
-         continue;
-     }
-
-     long daysRemaining =
-             java.time.temporal.ChronoUnit.DAYS.between(
-                     today,
-                     lease.getEndDate());
-
-     // Send notification only at 30, 7 and 1 day before expiry
-     if (daysRemaining != 30
-             && daysRemaining != 7
-             && daysRemaining != 1) {
-         continue;
-     }
-
-     Tenant tenant = lease.getTenant();
-
-     if (tenant == null || tenant.getUser() == null) {
-         continue;
-     }
-
-     Long userId = tenant.getUser().getId();
-
-     String propertyName =
-             lease.getProperty().getPropertyName();
-
-     String message;
-
-     if (daysRemaining == 1) {
-
-         message = "Your lease for property "
-                 + propertyName
-                 + " expires tomorrow on "
-                 + lease.getEndDate()
-                 + ".";
-
-     } else {
-
-         message = "Your lease for property "
-                 + propertyName
-                 + " expires in "
-                 + daysRemaining
-                 + " days on "
-                 + lease.getEndDate()
-                 + ".";
-     }
-
-     // Prevent duplicate notifications
-     boolean alreadySent =
-             notificationService.notificationExists(
-                     userId,
-                     NotificationType.LEASE_EXPIRING,
-                     message);
-
-     if (alreadySent) {
-         continue;
-     }
-
-     notificationService.createNotification(
-             userId,
-             NotificationType.LEASE_EXPIRING,
-             "Lease Expiring",
-             message);
- }
-}
-}
-

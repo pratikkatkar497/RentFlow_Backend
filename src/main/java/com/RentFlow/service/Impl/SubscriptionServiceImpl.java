@@ -290,8 +290,7 @@ public class SubscriptionServiceImpl implements SubscriptionService {
         response.setEndDate(
                 subscription.getEndDate());
 
-        response.setRenewalDate(
-                subscription.getRenewalDate());
+        response.setRenewalDate(subscription.getRenewalDate());
 
         response.setAutoRenew(
                 subscription.getAutoRenew());
@@ -329,13 +328,10 @@ public class SubscriptionServiceImpl implements SubscriptionService {
         }
 
         switch (plan.getBillingCycle()) {
-
             case MONTHLY:
                 return startDate.toLocalDate().plusMonths(1);
-
             case YEARLY:
                 return startDate.toLocalDate().plusYears(1);
-
             default:
                 return startDate.toLocalDate().plusYears(1);
         }

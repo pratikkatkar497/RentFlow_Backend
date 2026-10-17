@@ -1,3 +1,4 @@
+
 package com.RentFlow.service.Impl;
 
 import java.time.LocalDate;
@@ -21,19 +22,26 @@ import com.RentFlow.dto.request.UpdateTenantRequestDTO;
 import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.dto.response.PropertyResponseDTO;
 import com.RentFlow.dto.response.TenantResponseDTO;
+import com.RentFlow.entity.Lease;
 import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Role;
 import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.Unit;
+import com.RentFlow.entity.UnitOwnership;
 import com.RentFlow.entity.User;
-import com.RentFlow.enums.PropertyStatus;
+import com.RentFlow.enums.LeaseStatus;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.enums.TenantStatus;
+import com.RentFlow.enums.UnitOwnershipStatus;
+import com.RentFlow.enums.UnitStatus;
 import com.RentFlow.exception.BadRequestException;
 import com.RentFlow.exception.DuplicateResourceException;
 import com.RentFlow.exception.ResourceNotFoundException;
-import com.RentFlow.repository.PropertyRepository;
+import com.RentFlow.repository.LeaseRepository;
 import com.RentFlow.repository.RoleRepository;
 import com.RentFlow.repository.TenantRepository;
+import com.RentFlow.repository.UnitOwnershipRepository;
+import com.RentFlow.repository.UnitRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.SubscriptionLimitService;
 import com.RentFlow.service.TenantService;
@@ -42,797 +50,919 @@ import com.RentFlow.specification.TenantSpecification;
 @Service
 public class TenantServiceImpl implements TenantService {
 
-    private final TenantRepository tenantRepository;
-    private final PropertyRepository propertyRepository;
-    private final UserRepository userRepository;
-    private final RoleRepository roleRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final SubscriptionLimitService subscriptionLimitService;
-    private final ModelMapper modelMapper;
-
-    public TenantServiceImpl(
-            TenantRepository tenantRepository,
-            PropertyRepository propertyRepository,
-            SubscriptionLimitService subscriptionLimitService,
-            UserRepository userRepository,
-            RoleRepository roleRepository,
-            PasswordEncoder passwordEncoder,
-            ModelMapper modelMapper) {
-
-        this.tenantRepository = tenantRepository;
-        this.propertyRepository = propertyRepository;
-        this.userRepository = userRepository;
-        this.roleRepository = roleRepository;
-        this.subscriptionLimitService = subscriptionLimitService;
-        this.passwordEncoder = passwordEncoder;
-        this.modelMapper = modelMapper;
-    }
-
-    // =========================================================
-    // Get Current Logged-in User
-    // =========================================================
-
-    private User getCurrentUser() {
-
-        Authentication authentication =
-                SecurityContextHolder.getContext()
-                        .getAuthentication();
-
-        String email = authentication.getName();
-
-        return userRepository.findByEmail(email)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found"));
-    }
-
-    // =========================================================
-    // Create Tenant
-    // =========================================================
-
-    @Transactional
-    @Override
-    public TenantResponseDTO createTenant(
-            CreateTenantRequestDTO request) {
-
-        // 1. Get logged-in OWNER
-        User currentUser = getCurrentUser();
-
-        // 2. Check Tenant email
-        if (tenantRepository.existsByEmail(
-                request.getEmail())) {
-
-            throw new DuplicateResourceException(
-                    "Email already exists");
-        }
-
-        // 3. Check User email
-        if (userRepository.findByEmail(
-                request.getEmail()).isPresent()) {
-
-            throw new DuplicateResourceException(
-                    "User email already exists");
-        }
-
-        // 4. Check Tenant phone
-        if (tenantRepository.existsByPhone(
-                request.getPhone())) {
-
-            throw new DuplicateResourceException(
-                    "Phone already exists");
-        }
-
-        // 5. Check User phone
-        if (userRepository.existsByPhone(
-                request.getPhone())) {
-
-            throw new DuplicateResourceException(
-                    "Phone already exists");
-        }
-
-        // 6. Find property owned by current OWNER
-        Property property =
-                propertyRepository.findByIdAndOwner(
-                        request.getPropertyId(),
-                        currentUser)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Property not found"));
-     // Check whether organization's subscription is active
-        subscriptionLimitService.checkSubscriptionActive(
-                currentUser.getOrganization().getId());
+	private final TenantRepository tenantRepository;
 
-        // Check tenant limit
-        subscriptionLimitService.checkTenantLimit(
-                currentUser.getOrganization().getId());
+	private final UnitRepository unitRepository;
 
-        // 7. Check property availability
-        if (property.getStatus()
-                != PropertyStatus.AVAILABLE) {
+	private final UnitOwnershipRepository unitOwnershipRepository;
 
-            throw new BadRequestException(
-                    "Property is not available");
-        }
+	private final LeaseRepository leaseRepository;
 
-        // 8. Find TENANT role
-        Role tenantRole =
-                roleRepository.findByName(
-                        RoleType.TENANT)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "TENANT role not found"));
+	private final UserRepository userRepository;
 
-        // 9. Create User account
-        User tenantUser = new User();
+	private final RoleRepository roleRepository;
 
-        tenantUser.setFirstName(
-                request.getFirstName());
+	private final PasswordEncoder passwordEncoder;
 
-        tenantUser.setLastName(
-                request.getLastName());
+	private final SubscriptionLimitService subscriptionLimitService;
 
-        tenantUser.setEmail(
-                request.getEmail());
+	private final ModelMapper modelMapper;
 
-        tenantUser.setPhone(
-                request.getPhone());
+	public TenantServiceImpl(TenantRepository tenantRepository, UnitRepository unitRepository,
+			UnitOwnershipRepository unitOwnershipRepository, LeaseRepository leaseRepository,
+			SubscriptionLimitService subscriptionLimitService, UserRepository userRepository,
+			RoleRepository roleRepository, PasswordEncoder passwordEncoder, ModelMapper modelMapper) {
 
-        tenantUser.setPassword(
-                passwordEncoder.encode(
-                        request.getPassword()));
+		this.tenantRepository = tenantRepository;
 
-        tenantUser.setRole(tenantRole);
+		this.unitRepository = unitRepository;
 
-        tenantUser.setOrganization(
-                currentUser.getOrganization());
+		this.unitOwnershipRepository = unitOwnershipRepository;
 
-        tenantUser.setEnabled(true);
+		this.leaseRepository = leaseRepository;
 
-        User savedUser =
-                userRepository.save(tenantUser);
+		this.subscriptionLimitService = subscriptionLimitService;
 
-        // 10. Create Tenant profile
-        Tenant tenant = new Tenant();
+		this.userRepository = userRepository;
 
-        tenant.setFirstName(
-                request.getFirstName());
+		this.roleRepository = roleRepository;
 
-        tenant.setLastName(
-                request.getLastName());
+		this.passwordEncoder = passwordEncoder;
 
-        tenant.setEmail(
-                request.getEmail());
+		this.modelMapper = modelMapper;
+	}
 
-        tenant.setPhone(
-                request.getPhone());
+	// =========================================================
+	// Get Current Logged-in User
+	// =========================================================
 
-        tenant.setGender(
-                request.getGender());
+	private User getCurrentUser() {
 
-        tenant.setOccupation(
-                request.getOccupation());
+		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 
-        tenant.setCompanyName(
-                request.getCompanyName());
+		if (authentication == null || !authentication.isAuthenticated()) {
 
-        tenant.setAadhaarNumber(
-                request.getAadhaarNumber());
+			throw new BadRequestException("User is not authenticated");
+		}
 
-        tenant.setPermanentAddress(
-                request.getPermanentAddress());
+		String email = authentication.getName();
 
-        tenant.setEmergencyContact(
-                request.getEmergencyContact());
+		return userRepository.findByEmail(email).orElseThrow(() -> new ResourceNotFoundException("User not found"));
+	}
 
-        tenant.setMoveInDate(
-                request.getMoveInDate());
+	// =========================================================
+	// CREATE TENANT
+	// =========================================================
 
-        tenant.setStatus(
-                TenantStatus.ACTIVE);
+	@Transactional
+	@Override
+	public TenantResponseDTO createTenant(CreateTenantRequestDTO request) {
 
-        tenant.setProperty(property);
+		User currentUser = getCurrentUser();
 
-        // Link Tenant with User
-        tenant.setUser(savedUser);
+		// -----------------------------------------------------
+		// 1. Validate Organization
+		// -----------------------------------------------------
 
-     // 11. Save Tenant
-        Tenant savedTenant =
-                tenantRepository.save(tenant);
+		if (currentUser.getOrganization() == null) {
 
-        // 12. Mark property as RENTED
-        property.setStatus(
-                PropertyStatus.RENTED);
+			throw new BadRequestException("User is not associated with an organization");
+		}
 
-        propertyRepository.save(property);
+		Long organizationId = currentUser.getOrganization().getId();
 
-        // 13. Create response
-        TenantResponseDTO response =
-                modelMapper.map(
-                        savedTenant,
-                        TenantResponseDTO.class);
-        
-        if (tenant.getUser() != null) {
-            response.setUserId(tenant.getUser().getId());
-        }
+		// -----------------------------------------------------
+		// 2. Validate Email
+		// -----------------------------------------------------
 
-        response.setCreatedAt(tenant.getCreatedAt());
+		if (tenantRepository.existsByEmail(request.getEmail())) {
 
-        response.setPropertyId(
-                property.getId());
+			throw new DuplicateResourceException("Email already exists");
+		}
 
-        response.setPropertyName(
-                property.getPropertyName());
+		if (userRepository.findByEmail(request.getEmail()).isPresent()) {
 
-        return response;
-    }
+			throw new DuplicateResourceException("User email already exists");
+		}
 
-    private PageResponseDTO<TenantResponseDTO> convertToPageResponse(
-            Page<Tenant> tenantPage) {
+		// -----------------------------------------------------
+		// 3. Validate Phone
+		// -----------------------------------------------------
 
-        PageResponseDTO<TenantResponseDTO> response =
-                new PageResponseDTO<>();
+		if (tenantRepository.existsByPhone(request.getPhone())) {
 
-        response.setContent(
-                tenantPage.getContent()
-                        .stream()
-                        .map(tenant -> {
+			throw new DuplicateResourceException("Phone already exists");
+		}
 
-                            TenantResponseDTO dto =
-                                    modelMapper.map(
-                                            tenant,
-                                            TenantResponseDTO.class);
+		if (userRepository.existsByPhone(request.getPhone())) {
 
-                            if (tenant.getProperty() != null) {
+			throw new DuplicateResourceException("Phone already exists");
+		}
 
-                                dto.setPropertyId(
-                                        tenant.getProperty().getId());
+		// -----------------------------------------------------
+		// 4. Subscription Validation
+		// -----------------------------------------------------
 
-                                dto.setPropertyName(
-                                        tenant.getProperty()
-                                                .getPropertyName());
-                            }
+		subscriptionLimitService.checkSubscriptionActive(organizationId);
 
-                            return dto;
-                        })
-                        .collect(Collectors.toList())
-        );
+		subscriptionLimitService.checkTenantLimit(organizationId);
 
-        response.setPageNumber(
-                tenantPage.getNumber());
+		// -----------------------------------------------------
+		// 5. Unit is Required
+		// -----------------------------------------------------
 
-        response.setPageSize(
-                tenantPage.getSize());
+		if (request.getUnitId() == null) {
 
-        response.setTotalElements(
-                tenantPage.getTotalElements());
+			throw new BadRequestException("Unit Id is required");
+		}
 
-        response.setTotalPages(
-                tenantPage.getTotalPages());
+		// -----------------------------------------------------
+		// 6. LOCK UNIT
+		// -----------------------------------------------------
+		//
+		// Pessimistic lock prevents two concurrent requests
+		// from assigning active tenants to the same unit.
+		// -----------------------------------------------------
 
-        response.setFirst(
-                tenantPage.isFirst());
+		Unit unit = unitRepository.findByIdForUpdate(request.getUnitId())
+				.orElseThrow(() -> new ResourceNotFoundException("Unit not found"));
 
-        response.setLast(
-                tenantPage.isLast());
+		// -----------------------------------------------------
+		// 7. Resolve Property From Unit
+		// -----------------------------------------------------
 
-        return response;
-    }
-    
-    // =========================================================
-    // Get All Tenants
-    // =========================================================
+		Property property = unit.getProperty();
 
-    @Override
-    @Transactional(readOnly = true)
-    public PageResponseDTO<TenantResponseDTO> getAllTenants(
-            int page,
-            int size,
-            String sortBy,
-            String direction,
-            TenantStatus status) {
+		if (property == null) {
 
-        User currentUser = getCurrentUser();
+			throw new ResourceNotFoundException("Property not found for unit");
+		}
 
-        // =========================================================
-        // Validate pagination
-        // =========================================================
+		// -----------------------------------------------------
+		// 8. Verify Unit Ownership
+		// -----------------------------------------------------
+		//
+		// IMPORTANT:
+		//
+		// Unit ownership is now the authoritative permission
+		// for tenant creation.
+		//
+		// We do NOT require:
+		//
+		// property.owner == currentUser
+		//
+		// because a property can contain units which have
+		// different ownership relationships.
+		// -----------------------------------------------------
 
-        if (page < 0) {
-            throw new BadRequestException(
-                    "Page number cannot be negative");
-        }
+		UnitOwnership ownership = unitOwnershipRepository
+				.findByUnitAndUserAndStatus(unit, currentUser, UnitOwnershipStatus.ACTIVE)
+				.orElseThrow(() -> new ResourceNotFoundException("Unit not found"));
 
-        if (size <= 0) {
-            throw new BadRequestException(
-                    "Page size must be greater than zero");
-        }
+		// -----------------------------------------------------
+		// 9. Verify Ownership Organization
+		// -----------------------------------------------------
+		//
+		// The active ownership must belong to the same
+		// organization as the logged-in user.
+		// -----------------------------------------------------
 
-        if (size > 100) {
-            throw new BadRequestException(
-                    "Page size cannot be greater than 100");
-        }
+		if (ownership.getOrganization() == null || ownership.getOrganization().getId() == null
+				|| !ownership.getOrganization().getId().equals(organizationId)) {
 
-        // =========================================================
-        // Default sorting
-        // =========================================================
+			throw new ResourceNotFoundException("Unit not found");
+		}
 
-        if (sortBy == null ||
-                sortBy.trim().isEmpty()) {
+		// -----------------------------------------------------
+		// 10. Property ID Compatibility Check
+		// -----------------------------------------------------
 
-            sortBy = "id";
-        }
+		if (request.getPropertyId() != null && !request.getPropertyId().equals(property.getId())) {
 
-        Sort sort;
+			throw new BadRequestException("Unit does not belong to the selected property");
+		}
 
-        if ("desc".equalsIgnoreCase(direction)) {
+		// -----------------------------------------------------
+		// 11. Unit Must Be Available
+		// -----------------------------------------------------
 
-            sort = Sort.by(sortBy)
-                    .descending();
+		if (unit.getStatus() != UnitStatus.AVAILABLE) {
 
-        } else {
+			throw new BadRequestException("Unit is not available");
+		}
 
-            sort = Sort.by(sortBy)
-                    .ascending();
-        }
+		// -----------------------------------------------------
+		// 12. Prevent Multiple Active Tenants
+		// -----------------------------------------------------
+		//
+		// This check happens AFTER the pessimistic lock.
+		//
+		// Therefore two concurrent requests cannot both
+		// successfully create active tenants for this unit.
+		// -----------------------------------------------------
 
-        Pageable pageable =
-                PageRequest.of(
-                        page,
-                        size,
-                        sort);
+		boolean activeTenantExists = tenantRepository.existsByUnitAndStatus(unit, TenantStatus.ACTIVE);
 
-        // =========================================================
-        // Fetch data
-        // =========================================================
+		if (activeTenantExists) {
 
-        Page<Tenant> tenantPage;
+			throw new BadRequestException("Unit already has an active tenant");
+		}
 
-        if (status != null) {
+		// -----------------------------------------------------
+		// 13. Find TENANT Role
+		// -----------------------------------------------------
 
-            tenantPage =
-                    tenantRepository
-                            .findByPropertyOwnerAndStatus(
-                                    currentUser,
-                                    status,
-                                    pageable);
+		Role tenantRole = roleRepository.findByName(RoleType.TENANT)
+				.orElseThrow(() -> new ResourceNotFoundException("TENANT role not found"));
 
-        } else {
+		// -----------------------------------------------------
+		// 14. Create Tenant User Account
+		// -----------------------------------------------------
 
-            tenantPage =
-                    tenantRepository
-                            .findByPropertyOwner(
-                                    currentUser,
-                                    pageable);
-        }
+		User tenantUser = new User();
 
-        // =========================================================
-        // Convert Page → PageResponseDTO
-        // =========================================================
+		tenantUser.setFirstName(request.getFirstName());
 
-        return convertToPageResponse(
-                tenantPage);
-    }
-    // =========================================================
-    // Get Tenant By ID
-    // =========================================================
+		tenantUser.setLastName(request.getLastName());
 
-    @Override
-    public TenantResponseDTO getTenantById(
-            Long tenantId) {
+		tenantUser.setEmail(request.getEmail());
 
-        User currentUser = getCurrentUser();
+		tenantUser.setPhone(request.getPhone());
 
-        Tenant tenant =
-                tenantRepository
-                        .findByIdAndPropertyOwner(
-                                tenantId,
-                                currentUser)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Tenant not found"));
+		tenantUser.setPassword(passwordEncoder.encode(request.getPassword()));
 
-        TenantResponseDTO dto =
-                modelMapper.map(
-                        tenant,
-                        TenantResponseDTO.class);
+		tenantUser.setRole(tenantRole);
 
-        dto.setPropertyId(
-                tenant.getProperty().getId());
+		/*
+		 * Tenant belongs to the organization of the active unit ownership.
+		 */
+		tenantUser.setOrganization(ownership.getOrganization());
 
-        dto.setPropertyName(
-                tenant.getProperty()
-                        .getPropertyName());
+		tenantUser.setEnabled(true);
 
-        return dto;
-    }
+		User savedUser = userRepository.save(tenantUser);
 
-    // =========================================================
-    // Update Tenant
-    // =========================================================
+		// -----------------------------------------------------
+		// 15. Create Tenant Profile
+		// -----------------------------------------------------
 
-    @Override
-    @Transactional
-    public TenantResponseDTO updateTenant(
-            Long tenantId,
-            UpdateTenantRequestDTO request) {
+		Tenant tenant = new Tenant();
 
-        User currentUser = getCurrentUser();
+		tenant.setFirstName(request.getFirstName());
 
-        Tenant tenant =
-                tenantRepository
-                        .findByIdAndPropertyOwner(
-                                tenantId,
-                                currentUser)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Tenant not found"));
+		tenant.setLastName(request.getLastName());
 
-        // Check email uniqueness
-        if (!tenant.getEmail().equals(
-                request.getEmail())
-                && tenantRepository.existsByEmail(
-                        request.getEmail())) {
+		tenant.setEmail(request.getEmail());
 
-            throw new DuplicateResourceException(
-                    "Email already exists");
-        }
+		tenant.setPhone(request.getPhone());
 
-        // Check phone uniqueness
-        if (!tenant.getPhone().equals(
-                request.getPhone())
-                && tenantRepository.existsByPhone(
-                        request.getPhone())) {
+		tenant.setGender(request.getGender());
 
-            throw new DuplicateResourceException(
-                    "Phone already exists");
-        }
+		tenant.setOccupation(request.getOccupation());
 
-        tenant.setFirstName(
-                request.getFirstName());
+		tenant.setCompanyName(request.getCompanyName());
 
-        tenant.setLastName(
-                request.getLastName());
+		tenant.setAadhaarNumber(request.getAadhaarNumber());
 
-        tenant.setEmail(
-                request.getEmail());
+		tenant.setPermanentAddress(request.getPermanentAddress());
 
-        tenant.setPhone(
-                request.getPhone());
+		tenant.setEmergencyContact(request.getEmergencyContact());
 
-        tenant.setGender(
-                request.getGender());
+		tenant.setMoveInDate(request.getMoveInDate());
 
-        tenant.setOccupation(
-                request.getOccupation());
+		tenant.setStatus(TenantStatus.ACTIVE);
 
-        tenant.setCompanyName(
-                request.getCompanyName());
+		// -----------------------------------------------------
+		// 16. Legacy Property Relationship
+		// -----------------------------------------------------
+		//
+		// Keep temporarily during migration.
+		//
+		// Primary relationship:
+		//
+		// Tenant -> Unit -> Property
+		//
+		// Legacy:
+		//
+		// Tenant -> Property
+		// -----------------------------------------------------
 
-        tenant.setAadhaarNumber(
-                request.getAadhaarNumber());
+		tenant.setProperty(property);
 
-        tenant.setPermanentAddress(
-                request.getPermanentAddress());
+		// -----------------------------------------------------
+		// 17. New Unit Relationship
+		// -----------------------------------------------------
 
-        tenant.setEmergencyContact(
-                request.getEmergencyContact());
+		tenant.setUnit(unit);
 
-        tenant.setMoveInDate(
-                request.getMoveInDate());
+		// -----------------------------------------------------
+		// 18. Linked User
+		// -----------------------------------------------------
 
-        // Also update linked User
-        User tenantUser = tenant.getUser();
+		tenant.setUser(savedUser);
 
-        if (tenantUser != null) {
+		// -----------------------------------------------------
+		// 19. Save Tenant
+		// -----------------------------------------------------
 
-            tenantUser.setFirstName(
-                    request.getFirstName());
+		Tenant savedTenant = tenantRepository.save(tenant);
 
-            tenantUser.setLastName(
-                    request.getLastName());
+		// -----------------------------------------------------
+		// IMPORTANT
+		// -----------------------------------------------------
+		//
+		// DO NOT change UnitStatus here.
+		//
+		// Tenant creation != physical occupancy.
+		//
+		// Tenant created
+		// ↓
+		// Unit remains AVAILABLE
+		//
+		// Lease created
+		// ↓
+		// Unit becomes OCCUPIED
+		// -----------------------------------------------------
 
-            tenantUser.setEmail(
-                    request.getEmail());
+		return convertToResponse(savedTenant);
+	}
 
-            tenantUser.setPhone(
-                    request.getPhone());
+	// =========================================================
+	// Convert Tenant -> Response
+	// =========================================================
 
-            userRepository.save(tenantUser);
-        }
+	private TenantResponseDTO convertToResponse(Tenant tenant) {
 
-        Tenant updated =
-                tenantRepository.save(tenant);
+		TenantResponseDTO response = modelMapper.map(tenant, TenantResponseDTO.class);
 
-        TenantResponseDTO dto =
-                modelMapper.map(
-                        updated,
-                        TenantResponseDTO.class);
+		// -----------------------------------------------------
+		// User
+		// -----------------------------------------------------
 
-        dto.setPropertyId(
-                updated.getProperty().getId());
+		if (tenant.getUser() != null) {
 
-        dto.setPropertyName(
-                updated.getProperty()
-                        .getPropertyName());
+			response.setUserId(tenant.getUser().getId());
+		}
 
-        return dto;
-    }
+		// -----------------------------------------------------
+		// Prefer Unit -> Property
+		// -----------------------------------------------------
 
-    // =========================================================
-    // Get My Profile
-    // =========================================================
+		Unit unit = tenant.getUnit();
 
-    @Override
-    public TenantResponseDTO getMyProfile() {
+		Property property = null;
 
-        User currentUser = getCurrentUser();
+		if (unit != null && unit.getProperty() != null) {
 
-        Tenant tenant =
-                tenantRepository.findByEmail(
-                        currentUser.getEmail())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant profile not found"));
+			property = unit.getProperty();
 
-        TenantResponseDTO response =
-                modelMapper.map(
-                        tenant,
-                        TenantResponseDTO.class);
+		} else if (tenant.getProperty() != null) {
 
-        if (tenant.getProperty() != null) {
+			/*
+			 * Temporary migration fallback.
+			 */
+			property = tenant.getProperty();
+		}
 
-            response.setPropertyId(
-                    tenant.getProperty().getId());
+		// -----------------------------------------------------
+		// Property
+		// -----------------------------------------------------
 
-            response.setPropertyName(
-                    tenant.getProperty()
-                            .getPropertyName());
-        }
+		if (property != null) {
 
-        return response;
-    }
+			response.setPropertyId(property.getId());
 
-    // =========================================================
-    // Deactivate Tenant
-    // =========================================================
+			response.setPropertyName(property.getPropertyName());
+		}
 
-    @Transactional
-    @Override
-    public void deactivateTenant(
-            Long tenantId) {
+		// -----------------------------------------------------
+		// Unit
+		// -----------------------------------------------------
 
-        User currentUser = getCurrentUser();
+		if (unit != null) {
 
-        Tenant tenant =
-                tenantRepository
-                        .findByIdAndPropertyOwner(
-                                tenantId,
-                                currentUser)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Tenant not found"));
+			response.setUnitId(unit.getId());
 
-        tenant.setStatus(
-                TenantStatus.INACTIVE);
+			response.setUnitNumber(unit.getUnitNumber());
 
-        tenant.setMoveOutDate(
-                LocalDate.now());
+			response.setFloorNumber(unit.getFloorNumber());
+		}
 
-        Property property =
-                tenant.getProperty();
+		// -----------------------------------------------------
+		// Created At
+		// -----------------------------------------------------
 
-        property.setStatus(
-                PropertyStatus.AVAILABLE);
+		response.setCreatedAt(tenant.getCreatedAt());
 
-        // Disable login
-        User tenantUser =
-                tenant.getUser();
+		return response;
+	}
 
-        if (tenantUser != null) {
+	// =========================================================
+	// Convert Page -> PageResponse
+	// =========================================================
 
-            tenantUser.setEnabled(false);
+	private PageResponseDTO<TenantResponseDTO> convertToPageResponse(Page<Tenant> tenantPage) {
 
-            userRepository.save(tenantUser);
-        }
+		PageResponseDTO<TenantResponseDTO> response = new PageResponseDTO<>();
 
-        propertyRepository.save(property);
+		response.setContent(tenantPage.getContent().stream().map(this::convertToResponse).collect(Collectors.toList()));
 
-        tenantRepository.save(tenant);
-    }
+		response.setPageNumber(tenantPage.getNumber());
 
-    // =========================================================
-    // Get My Property
-    // =========================================================
+		response.setPageSize(tenantPage.getSize());
 
-    @Override
-    public PropertyResponseDTO getMyProperty() {
+		response.setTotalElements(tenantPage.getTotalElements());
 
-        User currentUser = getCurrentUser();
+		response.setTotalPages(tenantPage.getTotalPages());
 
-        Tenant tenant =
-                tenantRepository.findByUser(
-                        currentUser)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant profile not found"));
+		response.setFirst(tenantPage.isFirst());
 
-        Property property =
-                tenant.getProperty();
+		response.setLast(tenantPage.isLast());
 
-        if (property == null) {
+		return response;
+	}
 
-            throw new ResourceNotFoundException(
-                    "Property not found for tenant");
-        }
+	// =========================================================
+	// Get All Tenants
+	// =========================================================
 
-        PropertyResponseDTO response =
-                modelMapper.map(
-                        property,
-                        PropertyResponseDTO.class);
+	@Override
+	@Transactional(readOnly = true)
+	public PageResponseDTO<TenantResponseDTO> getAllTenants(int page, int size, String sortBy, String direction,
+			TenantStatus status) {
 
-        response.setOwnerId(
-                property.getOwner().getId());
+		User currentUser = getCurrentUser();
 
-        response.setOwnerName(
-                property.getOwner().getFirstName()
-                        + " "
-                        + property.getOwner().getLastName());
+		// -----------------------------------------------------
+		// Pagination Validation
+		// -----------------------------------------------------
 
-        return response;
-    }
+		if (page < 0) {
 
-    // =========================================================
-    // Update My Profile
-    // =========================================================
+			throw new BadRequestException("Page number cannot be negative");
+		}
 
-    @Transactional
-    @Override
-    public TenantResponseDTO updateMyProfile(
-            UpdateMyTenantRequestDTO request) {
+		if (size <= 0) {
 
-        User currentUser = getCurrentUser();
+			throw new BadRequestException("Page size must be greater than zero");
+		}
 
-        Tenant tenant =
-                tenantRepository.findByEmail(
-                        currentUser.getEmail())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Tenant profile not found"));
+		if (size > 100) {
 
-        // Check phone uniqueness
-        if (!tenant.getPhone().equals(
-                request.getPhone())
-                && tenantRepository.existsByPhone(
-                        request.getPhone())) {
+			throw new BadRequestException("Page size cannot be greater than 100");
+		}
 
-            throw new DuplicateResourceException(
-                    "Phone number already exists");
-        }
+		// -----------------------------------------------------
+		// Sorting
+		// -----------------------------------------------------
 
-        tenant.setFirstName(
-                request.getFirstName());
+		if (sortBy == null || sortBy.trim().isEmpty()) {
 
-        tenant.setLastName(
-                request.getLastName());
+			sortBy = "id";
+		}
 
-        tenant.setPhone(
-                request.getPhone());
+		Sort sort;
 
-        tenant.setGender(
-                request.getGender());
+		if ("desc".equalsIgnoreCase(direction)) {
 
-        tenant.setOccupation(
-                request.getOccupation());
+			sort = Sort.by(sortBy).descending();
 
-        tenant.setCompanyName(
-                request.getCompanyName());
+		} else {
 
-        tenant.setPermanentAddress(
-                request.getPermanentAddress());
+			sort = Sort.by(sortBy).ascending();
+		}
 
-        tenant.setEmergencyContact(
-                request.getEmergencyContact());
+		Pageable pageable = PageRequest.of(page, size, sort);
 
-        Tenant updated =
-                tenantRepository.save(tenant);
+		// -----------------------------------------------------
+		// Owner-scoped Tenant Query
+		// -----------------------------------------------------
+		//
+		// Kept for compatibility with the current repository.
+		//
+		// Full tenant organization/unit-owner query migration
+		// can be done after the remaining tenant repository and
+		// specification changes are completed.
+		// -----------------------------------------------------
 
-        TenantResponseDTO response =
-                modelMapper.map(
-                        updated,
-                        TenantResponseDTO.class);
+		Page<Tenant> tenantPage;
 
-        if (updated.getProperty() != null) {
+		if (status != null) {
 
-            response.setPropertyId(
-                    updated.getProperty().getId());
+			tenantPage = tenantRepository.findByPropertyOwnerAndStatus(currentUser, status, pageable);
 
-            response.setPropertyName(
-                    updated.getProperty()
-                            .getPropertyName());
-        }
+		} else {
 
-        return response;
-    }
+			tenantPage = tenantRepository.findByPropertyOwner(currentUser, pageable);
+		}
 
-    @Override
-    @Transactional(readOnly = true)
-    public PageResponseDTO<TenantResponseDTO> filterTenants(
-            TenantFilterRequestDTO request,
-            int page,
-            int size,
-            String sortBy,
-            String direction) {
+		return convertToPageResponse(tenantPage);
+	}
 
-        User currentUser = getCurrentUser();
+	// =========================================================
+	// Get Tenant By ID
+	// =========================================================
 
-        // =========================================================
-        // Validate pagination
-        // =========================================================
+	@Override
+	@Transactional(readOnly = true)
+	public TenantResponseDTO getTenantById(Long tenantId) {
 
-        if (page < 0) {
-            throw new BadRequestException(
-                    "Page number cannot be negative");
-        }
+		User currentUser = getCurrentUser();
 
-        if (size <= 0) {
-            throw new BadRequestException(
-                    "Page size must be greater than zero");
-        }
+		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
-        if (size > 100) {
-            throw new BadRequestException(
-                    "Page size cannot be greater than 100");
-        }
+		return convertToResponse(tenant);
+	}
 
-        // =========================================================
-        // Default sorting
-        // =========================================================
+	// =========================================================
+	// Update Tenant
+	// =========================================================
 
-        if (sortBy == null ||
-                sortBy.trim().isEmpty()) {
+	@Override
+	@Transactional
+	public TenantResponseDTO updateTenant(Long tenantId, UpdateTenantRequestDTO request) {
 
-            sortBy = "id";
-        }
+		User currentUser = getCurrentUser();
 
-        Sort sort;
+		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
-        if ("desc".equalsIgnoreCase(direction)) {
+		// -----------------------------------------------------
+		// Email Validation
+		// -----------------------------------------------------
 
-            sort = Sort.by(sortBy)
-                    .descending();
+		String oldEmail = tenant.getEmail();
 
-        } else {
+		String newEmail = request.getEmail();
 
-            sort = Sort.by(sortBy)
-                    .ascending();
-        }
+		if (!oldEmail.equalsIgnoreCase(newEmail)) {
 
-        Pageable pageable =
-                PageRequest.of(
-                        page,
-                        size,
-                        sort);
+			if (tenantRepository.existsByEmail(newEmail)) {
 
-        // =========================================================
-        // Dynamic filtering
-        // =========================================================
+				throw new DuplicateResourceException("Email already exists");
+			}
 
-        Page<Tenant> tenantPage =
-                tenantRepository.findAll(
-                        TenantSpecification.filterTenants(
-                                currentUser,
-                                request.getSearch(),
-                                request.getStatus(),
-                                request.getOccupation(),
-                                request.getCompanyName()),
-                        pageable);
+			User existingUser = userRepository.findByEmail(newEmail).orElse(null);
 
-        // =========================================================
-        // Response
-        // =========================================================
+			if (existingUser != null
+					&& (tenant.getUser() == null || !existingUser.getId().equals(tenant.getUser().getId()))) {
 
-        return convertToPageResponse(
-                tenantPage);
-    }
+				throw new DuplicateResourceException("User email already exists");
+			}
+		}
+
+		// -----------------------------------------------------
+		// Phone Validation
+		// -----------------------------------------------------
+
+		String oldPhone = tenant.getPhone();
+
+		String newPhone = request.getPhone();
+
+		if (!oldPhone.equals(newPhone)) {
+
+			if (tenantRepository.existsByPhone(newPhone)) {
+
+				throw new DuplicateResourceException("Phone number already exists");
+			}
+
+			User existingUser = userRepository.findByPhone(newPhone).orElse(null);
+
+			if (existingUser != null
+					&& (tenant.getUser() == null || !existingUser.getId().equals(tenant.getUser().getId()))) {
+
+				throw new DuplicateResourceException("User phone number already exists");
+			}
+		}
+
+		// -----------------------------------------------------
+		// Update Tenant Profile
+		// -----------------------------------------------------
+
+		tenant.setFirstName(request.getFirstName());
+
+		tenant.setLastName(request.getLastName());
+
+		tenant.setEmail(newEmail);
+
+		tenant.setPhone(newPhone);
+
+		tenant.setGender(request.getGender());
+
+		tenant.setOccupation(request.getOccupation());
+
+		tenant.setCompanyName(request.getCompanyName());
+
+		tenant.setAadhaarNumber(request.getAadhaarNumber());
+
+		tenant.setPermanentAddress(request.getPermanentAddress());
+
+		tenant.setEmergencyContact(request.getEmergencyContact());
+
+		tenant.setMoveInDate(request.getMoveInDate());
+
+		// -----------------------------------------------------
+		// Update Linked User
+		// -----------------------------------------------------
+
+		User tenantUser = tenant.getUser();
+
+		if (tenantUser != null) {
+
+			tenantUser.setFirstName(request.getFirstName());
+
+			tenantUser.setLastName(request.getLastName());
+
+			tenantUser.setEmail(newEmail);
+
+			tenantUser.setPhone(newPhone);
+
+			userRepository.save(tenantUser);
+		}
+
+		// -----------------------------------------------------
+		// Save Tenant
+		// -----------------------------------------------------
+
+		Tenant updated = tenantRepository.save(tenant);
+
+		return convertToResponse(updated);
+	}
+
+	// =========================================================
+	// Get My Profile
+	// =========================================================
+
+	@Override
+	@Transactional(readOnly = true)
+	public TenantResponseDTO getMyProfile() {
+
+		User currentUser = getCurrentUser();
+
+		Tenant tenant = tenantRepository.findByUser(currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant profile not found"));
+
+		return convertToResponse(tenant);
+	}
+
+	// =========================================================
+	// Deactivate Tenant
+	// =========================================================
+
+	@Transactional
+	@Override
+	public void deactivateTenant(Long tenantId) {
+
+		User currentUser = getCurrentUser();
+
+		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+
+		// -----------------------------------------------------
+		// Active Lease Check
+		// -----------------------------------------------------
+
+		Lease activeLease = leaseRepository.findByTenantAndStatus(tenant, LeaseStatus.ACTIVE).orElse(null);
+
+		if (activeLease != null) {
+
+			throw new BadRequestException(
+					"Tenant has an active lease. " + "Terminate the lease before deactivating " + "the tenant.");
+		}
+
+		// -----------------------------------------------------
+		// Deactivate Tenant
+		// -----------------------------------------------------
+
+		tenant.setStatus(TenantStatus.INACTIVE);
+
+		tenant.setMoveOutDate(LocalDate.now());
+
+		// -----------------------------------------------------
+		// DO NOT CHANGE UNIT STATUS
+		// -----------------------------------------------------
+		//
+		// Lease lifecycle controls occupancy.
+		//
+		// ACTIVE lease -> OCCUPIED
+		// TERMINATED lease -> AVAILABLE
+		// EXPIRED lease -> AVAILABLE
+		// -----------------------------------------------------
+
+		// -----------------------------------------------------
+		// Disable Tenant Login
+		// -----------------------------------------------------
+
+		User tenantUser = tenant.getUser();
+
+		if (tenantUser != null) {
+
+			tenantUser.setEnabled(false);
+
+			userRepository.save(tenantUser);
+		}
+
+		// -----------------------------------------------------
+		// Save Tenant
+		// -----------------------------------------------------
+
+		tenantRepository.save(tenant);
+	}
+
+	// =========================================================
+	// Get My Property
+	// =========================================================
+
+	@Override
+	@Transactional(readOnly = true)
+	public PropertyResponseDTO getMyProperty() {
+
+		User currentUser = getCurrentUser();
+
+		Tenant tenant = tenantRepository.findByUser(currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant profile not found"));
+
+		// -----------------------------------------------------
+		// Prefer Unit -> Property
+		// -----------------------------------------------------
+
+		Property property = null;
+
+		if (tenant.getUnit() != null && tenant.getUnit().getProperty() != null) {
+
+			property = tenant.getUnit().getProperty();
+
+		} else if (tenant.getProperty() != null) {
+
+			/*
+			 * Temporary migration fallback.
+			 */
+			property = tenant.getProperty();
+		}
+
+		if (property == null) {
+
+			throw new ResourceNotFoundException("Property not found for tenant");
+		}
+
+		// -----------------------------------------------------
+		// Convert Property Response
+		// -----------------------------------------------------
+
+		PropertyResponseDTO response = modelMapper.map(property, PropertyResponseDTO.class);
+
+		if (property.getOwner() != null) {
+
+			response.setOwnerId(property.getOwner().getId());
+
+			response.setOwnerName(property.getOwner().getFirstName() + " " + property.getOwner().getLastName());
+		}
+
+		return response;
+	}
+
+	// =========================================================
+	// Update My Profile
+	// =========================================================
+
+	@Override
+	@Transactional
+	public TenantResponseDTO updateMyProfile(UpdateMyTenantRequestDTO request) {
+
+		User currentUser = getCurrentUser();
+
+		Tenant tenant = tenantRepository.findByUser(currentUser)
+				.orElseThrow(() -> new ResourceNotFoundException("Tenant profile not found"));
+
+		// -----------------------------------------------------
+		// Phone Validation
+		// -----------------------------------------------------
+
+		String oldPhone = tenant.getPhone();
+
+		String newPhone = request.getPhone();
+
+		if (!oldPhone.equals(newPhone)) {
+
+			if (tenantRepository.existsByPhone(newPhone)) {
+
+				throw new DuplicateResourceException("Phone number already exists");
+			}
+
+			User existingUser = userRepository.findByPhone(newPhone).orElse(null);
+
+			if (existingUser != null && !existingUser.getId().equals(currentUser.getId())) {
+
+				throw new DuplicateResourceException("Phone number already exists");
+			}
+		}
+
+		// -----------------------------------------------------
+		// Update Tenant Profile
+		// -----------------------------------------------------
+
+		tenant.setFirstName(request.getFirstName());
+
+		tenant.setLastName(request.getLastName());
+
+		tenant.setPhone(newPhone);
+
+		tenant.setGender(request.getGender());
+
+		tenant.setOccupation(request.getOccupation());
+
+		tenant.setCompanyName(request.getCompanyName());
+
+		tenant.setPermanentAddress(request.getPermanentAddress());
+
+		tenant.setEmergencyContact(request.getEmergencyContact());
+
+		// -----------------------------------------------------
+		// Synchronize User
+		// -----------------------------------------------------
+
+		User tenantUser = tenant.getUser();
+
+		if (tenantUser != null) {
+
+			tenantUser.setFirstName(request.getFirstName());
+
+			tenantUser.setLastName(request.getLastName());
+
+			tenantUser.setPhone(newPhone);
+
+			userRepository.save(tenantUser);
+		}
+
+		// -----------------------------------------------------
+		// Save Tenant
+		// -----------------------------------------------------
+
+		Tenant updated = tenantRepository.save(tenant);
+
+		return convertToResponse(updated);
+	}
+
+	// =========================================================
+	// Filter Tenants
+	// =========================================================
+
+	@Override
+	@Transactional(readOnly = true)
+	public PageResponseDTO<TenantResponseDTO> filterTenants(TenantFilterRequestDTO request, int page, int size,
+			String sortBy, String direction) {
+
+		User currentUser = getCurrentUser();
+
+		// -----------------------------------------------------
+		// Pagination Validation
+		// -----------------------------------------------------
+
+		if (page < 0) {
+
+			throw new BadRequestException("Page number cannot be negative");
+		}
+
+		if (size <= 0) {
+
+			throw new BadRequestException("Page size must be greater than zero");
+		}
+
+		if (size > 100) {
+
+			throw new BadRequestException("Page size cannot be greater than 100");
+		}
+
+		// -----------------------------------------------------
+		// Sorting
+		// -----------------------------------------------------
+
+		if (sortBy == null || sortBy.trim().isEmpty()) {
+
+			sortBy = "id";
+		}
+
+		Sort sort;
+
+		if ("desc".equalsIgnoreCase(direction)) {
+
+			sort = Sort.by(sortBy).descending();
+
+		} else {
+
+			sort = Sort.by(sortBy).ascending();
+		}
+
+		Pageable pageable = PageRequest.of(page, size, sort);
+
+		// -----------------------------------------------------
+		// Dynamic Filtering
+		// -----------------------------------------------------
+
+		Page<Tenant> tenantPage = tenantRepository.findAll(TenantSpecification.filterTenants(currentUser,
+				request.getSearch(), request.getStatus(), request.getOccupation(), request.getCompanyName()), pageable);
+
+		return convertToPageResponse(tenantPage);
+	}
 }
-
