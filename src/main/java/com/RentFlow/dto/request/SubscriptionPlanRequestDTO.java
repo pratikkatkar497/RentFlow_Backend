@@ -13,30 +13,43 @@ import com.RentFlow.enums.BillingCycle;
 public class SubscriptionPlanRequestDTO {
 
     @NotBlank(message = "Plan name is required")
-    @Size(max = 50, message = "Plan name cannot exceed 50 characters")
+    @Size(
+            max = 50,
+            message = "Plan name cannot exceed 50 characters")
     private String name;
 
     @NotNull(message = "Price is required")
     @DecimalMin(
-        value = "0.00",
-        inclusive = true,
-        message = "Price cannot be negative"
-    )
+            value = "0.00",
+            inclusive = true,
+            message = "Price cannot be negative")
     private BigDecimal price;
 
     @NotNull(message = "Billing cycle is required")
     private BillingCycle billingCycle;
 
     @NotNull(message = "Maximum properties is required")
-    @Min(value = 1, message = "Maximum properties must be at least 1")
+    @Min(
+            value = 1,
+            message = "Maximum properties must be at least 1")
     private Integer maxProperties;
 
     @NotNull(message = "Maximum tenants is required")
-    @Min(value = 1, message = "Maximum tenants must be at least 1")
+    @Min(
+            value = 1,
+            message = "Maximum tenants must be at least 1")
     private Integer maxTenants;
 
+    @NotNull(message = "Maximum units is required")
+    @Min(
+            value = 1,
+            message = "Maximum units must be at least 1")
+    private Integer maxUnits;
+
     @NotNull(message = "Maximum users is required")
-    @Min(value = 1, message = "Maximum users must be at least 1")
+    @Min(
+            value = 1,
+            message = "Maximum users must be at least 1")
     private Integer maxUsers;
 
     public SubscriptionPlanRequestDTO() {
@@ -48,6 +61,7 @@ public class SubscriptionPlanRequestDTO {
             BillingCycle billingCycle,
             Integer maxProperties,
             Integer maxTenants,
+            Integer maxUnits,
             Integer maxUsers) {
 
         this.name = name;
@@ -55,6 +69,7 @@ public class SubscriptionPlanRequestDTO {
         this.billingCycle = billingCycle;
         this.maxProperties = maxProperties;
         this.maxTenants = maxTenants;
+        this.maxUnits = maxUnits;
         this.maxUsers = maxUsers;
     }
 
@@ -96,6 +111,14 @@ public class SubscriptionPlanRequestDTO {
 
     public void setMaxTenants(Integer maxTenants) {
         this.maxTenants = maxTenants;
+    }
+
+    public Integer getMaxUnits() {
+        return maxUnits;
+    }
+
+    public void setMaxUnits(Integer maxUnits) {
+        this.maxUnits = maxUnits;
     }
 
     public Integer getMaxUsers() {

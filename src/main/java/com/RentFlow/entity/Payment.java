@@ -20,20 +20,43 @@ import com.RentFlow.enums.PaymentStatus;
 public class Payment extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "lease_id", nullable = false)
+    @JoinColumn(
+            name = "lease_id",
+            nullable = false
+    )
     private Lease lease;
 
-    @Column(nullable = false, precision = 10, scale = 2)
+    @Column(
+            nullable = false,
+            precision = 10,
+            scale = 2
+    )
     private BigDecimal amount;
 
-    @Column(nullable = false)
+    /*
+     * Payment date is NULL while payment is PENDING.
+     * It is populated when the payment is actually paid.
+     */
+    @Column(nullable = true)
     private LocalDate paymentDate;
 
-    @Column(nullable = false)
+    /*
+     * Date on which the payment is due.
+     *
+     * Explicit column name is used so that the
+     * Java field and database column are unambiguous.
+     */
+    @Column(
+            name = "due_date",
+            nullable = false
+    )
     private LocalDate dueDate;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(
+            nullable = false,
+            length = 20
+    )
     private PaymentStatus status;
 
     @Enumerated(EnumType.STRING)
@@ -90,7 +113,9 @@ public class Payment extends BaseEntity {
         return paymentMethod;
     }
 
-    public void setPaymentMethod(PaymentMethod paymentMethod) {
+    public void setPaymentMethod(
+            PaymentMethod paymentMethod) {
+
         this.paymentMethod = paymentMethod;
     }
 
@@ -98,7 +123,10 @@ public class Payment extends BaseEntity {
         return transactionReference;
     }
 
-    public void setTransactionReference(String transactionReference) {
-        this.transactionReference = transactionReference;
+    public void setTransactionReference(
+            String transactionReference) {
+
+        this.transactionReference =
+                transactionReference;
     }
 }

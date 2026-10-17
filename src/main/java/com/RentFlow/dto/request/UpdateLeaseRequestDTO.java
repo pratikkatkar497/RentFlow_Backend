@@ -1,62 +1,85 @@
-
 package com.RentFlow.dto.request;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import javax.validation.constraints.DecimalMin;
-import javax.validation.constraints.Future;
-import javax.validation.constraints.NotNull;
+import javax.validation.constraints.Positive;
 
 public class UpdateLeaseRequestDTO {
 
-	@NotNull(message = "Monthly rent is required")
-	@DecimalMin(value = "0.0", inclusive = false, message = "Monthly rent must be greater than 0")
-	private BigDecimal monthlyRent;
+    @Positive(message = "Unit Id must be greater than 0")
+    private Long unitId;
 
-	@NotNull(message = "Security deposit is required")
-	@DecimalMin(value = "0.0", inclusive = false, message = "Security deposit must be greater than 0")
-	private BigDecimal securityDeposit;
+    @Positive(message = "Tenant Id must be greater than 0")
+    private Long tenantId;
 
-	@NotNull(message = "Start date is required")
-	private LocalDate startDate;
+    @DecimalMin(
+            value = "0.0",
+            inclusive = false,
+            message = "Monthly rent must be greater than 0"
+    )
+    private BigDecimal monthlyRent;
 
-	@NotNull(message = "End date is required")
-	@Future(message = "End date must be in the future")
-	private LocalDate endDate;
+    @DecimalMin(
+            value = "0.0",
+            inclusive = true,
+            message = "Security deposit cannot be negative"
+    )
+    private BigDecimal securityDeposit;
 
-	public UpdateLeaseRequestDTO() {
-	}
+    private LocalDate startDate;
 
-	public BigDecimal getMonthlyRent() {
-		return monthlyRent;
-	}
+    private LocalDate endDate;
 
-	public void setMonthlyRent(BigDecimal monthlyRent) {
-		this.monthlyRent = monthlyRent;
-	}
+    public UpdateLeaseRequestDTO() {
+    }
 
-	public BigDecimal getSecurityDeposit() {
-		return securityDeposit;
-	}
+    public Long getUnitId() {
+        return unitId;
+    }
 
-	public void setSecurityDeposit(BigDecimal securityDeposit) {
-		this.securityDeposit = securityDeposit;
-	}
+    public void setUnitId(Long unitId) {
+        this.unitId = unitId;
+    }
 
-	public LocalDate getStartDate() {
-		return startDate;
-	}
+    public Long getTenantId() {
+        return tenantId;
+    }
 
-	public void setStartDate(LocalDate startDate) {
-		this.startDate = startDate;
-	}
+    public void setTenantId(Long tenantId) {
+        this.tenantId = tenantId;
+    }
 
-	public LocalDate getEndDate() {
-		return endDate;
-	}
+    public BigDecimal getMonthlyRent() {
+        return monthlyRent;
+    }
 
-	public void setEndDate(LocalDate endDate) {
-		this.endDate = endDate;
-	}
+    public void setMonthlyRent(BigDecimal monthlyRent) {
+        this.monthlyRent = monthlyRent;
+    }
+
+    public BigDecimal getSecurityDeposit() {
+        return securityDeposit;
+    }
+
+    public void setSecurityDeposit(BigDecimal securityDeposit) {
+        this.securityDeposit = securityDeposit;
+    }
+
+    public LocalDate getStartDate() {
+        return startDate;
+    }
+
+    public void setStartDate(LocalDate startDate) {
+        this.startDate = startDate;
+    }
+
+    public LocalDate getEndDate() {
+        return endDate;
+    }
+
+    public void setEndDate(LocalDate endDate) {
+        this.endDate = endDate;
+    }
 }

@@ -9,18 +9,26 @@ public class LeaseResponseDTO {
 
     private Long id;
 
+    // Unit information
+    private Long unitId;
+    private String unitNumber;
+    private Integer floorNumber;
+
+    // Property information
     private Long propertyId;
     private String propertyName;
 
+    // Tenant information
     private Long tenantId;
     private String tenantName;
+    private String tenantEmail;
+    private String tenantPhone;
 
+    // Lease information
     private BigDecimal monthlyRent;
     private BigDecimal securityDeposit;
-
     private LocalDate startDate;
     private LocalDate endDate;
-
     private LeaseStatus status;
 
     public LeaseResponseDTO() {
@@ -32,6 +40,30 @@ public class LeaseResponseDTO {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public Long getUnitId() {
+        return unitId;
+    }
+
+    public void setUnitId(Long unitId) {
+        this.unitId = unitId;
+    }
+
+    public String getUnitNumber() {
+        return unitNumber;
+    }
+
+    public void setUnitNumber(String unitNumber) {
+        this.unitNumber = unitNumber;
+    }
+
+    public Integer getFloorNumber() {
+        return floorNumber;
+    }
+
+    public void setFloorNumber(Integer floorNumber) {
+        this.floorNumber = floorNumber;
     }
 
     public Long getPropertyId() {
@@ -64,6 +96,22 @@ public class LeaseResponseDTO {
 
     public void setTenantName(String tenantName) {
         this.tenantName = tenantName;
+    }
+
+    public String getTenantEmail() {
+        return tenantEmail;
+    }
+
+    public void setTenantEmail(String tenantEmail) {
+        this.tenantEmail = tenantEmail;
+    }
+
+    public String getTenantPhone() {
+        return tenantPhone;
+    }
+
+    public void setTenantPhone(String tenantPhone) {
+        this.tenantPhone = tenantPhone;
     }
 
     public BigDecimal getMonthlyRent() {

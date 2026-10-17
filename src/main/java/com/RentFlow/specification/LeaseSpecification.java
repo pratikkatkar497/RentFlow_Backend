@@ -1,19 +1,18 @@
 package com.RentFlow.specification;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 
-import javax.persistence.criteria.Join;
-import javax.persistence.criteria.JoinType;
 import javax.persistence.criteria.Predicate;
+import javax.persistence.criteria.Root;
+import javax.persistence.criteria.Subquery;
 
 import org.springframework.data.jpa.domain.Specification;
 
 import com.RentFlow.entity.Lease;
-import com.RentFlow.entity.Property;
-import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.UnitOwnership;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
+import com.RentFlow.enums.UnitOwnershipStatus;
 
 public class LeaseSpecification {
 
@@ -23,15 +22,9 @@ public class LeaseSpecification {
     public static Specification<Lease> filterLeases(
             User owner,
             String search,
-            Long propertyId,
-            Long tenantId,
             LeaseStatus status,
-            BigDecimal minRent,
-            BigDecimal maxRent,
-            LocalDate startDateFrom,
-            LocalDate startDateTo,
-            LocalDate endDateFrom,
-            LocalDate endDateTo) {
+            LocalDate startDate,
+            LocalDate endDate) {
 
         return (root, query, criteriaBuilder) -> {
 
@@ -39,35 +32,89 @@ public class LeaseSpecification {
                     criteriaBuilder.conjunction();
 
             // =====================================================
-            // OWNER SECURITY FILTER
+            // UNIT OWNERSHIP ISOLATION
+            // =====================================================
+            //
+            // Lease
+            //   -> Unit
+            //
+            // UnitOwnership
+            //   -> Unit
+            //   -> User
+            //   -> Organization
+            //
+            // Only an ACTIVE UnitOwnership belonging to the
+            // authenticated user and his organization can access
+            // the lease.
+            //
+            // We use a subquery because UnitOwnership is currently
+            // not required to be mapped as a collection inside Unit.
             // =====================================================
 
-            Join<Lease, Property> property =
-                    root.join(
-                            "property",
-                            JoinType.INNER);
+            Subquery<Long> ownershipSubquery =
+                    query.subquery(Long.class);
 
-            predicate = criteriaBuilder.and(
-                    predicate,
+            Root<UnitOwnership> ownershipRoot =
+                    ownershipSubquery.from(
+                            UnitOwnership.class);
+
+            ownershipSubquery
+                    .select(
+                            ownershipRoot
+                                    .get("id"));
+
+            Predicate sameUnit =
                     criteriaBuilder.equal(
-                            property.get("owner"),
-                            owner));
+                            ownershipRoot
+                                    .get("unit"),
+                            root.get("unit"));
 
-            // =====================================================
-            // TENANT JOIN
-            // =====================================================
+            Predicate sameUser =
+                    criteriaBuilder.equal(
+                            ownershipRoot
+                                    .get("user"),
+                            owner);
 
-            Join<Lease, Tenant> tenant =
-                    root.join(
-                            "tenant",
-                            JoinType.INNER);
+            Predicate activeOwnership =
+                    criteriaBuilder.equal(
+                            ownershipRoot
+                                    .get("status"),
+                            UnitOwnershipStatus.ACTIVE);
+
+            Predicate sameOrganization =
+                    criteriaBuilder.equal(
+                            ownershipRoot
+                                    .get("organization"),
+                                    owner.getOrganization());
+
+            ownershipSubquery.where(
+                    criteriaBuilder.and(
+                            sameUnit,
+                            sameUser,
+                            activeOwnership,
+                            sameOrganization
+                    )
+            );
+
+            predicate =
+                    criteriaBuilder.and(
+                            predicate,
+                            criteriaBuilder.exists(
+                                    ownershipSubquery)
+                    );
 
             // =====================================================
             // SEARCH
+            // =====================================================
             //
-            // Property name
+            // Searches:
+            //
             // Tenant first name
             // Tenant last name
+            // Tenant email
+            // Tenant phone
+            // Unit number
+            // Property name
             // =====================================================
 
             if (search != null &&
@@ -78,65 +125,69 @@ public class LeaseSpecification {
                         search.trim().toLowerCase() +
                         "%";
 
-                Predicate propertyName =
-                        criteriaBuilder.like(
-                                criteriaBuilder.lower(
-                                        property.get(
-                                                "propertyName")),
-                                searchPattern);
-
                 Predicate tenantFirstName =
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
-                                        tenant.get(
-                                                "firstName")),
-                                searchPattern);
+                                        root.get("tenant")
+                                                .get("firstName")),
+                                searchPattern
+                        );
 
                 Predicate tenantLastName =
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
-                                        tenant.get(
-                                                "lastName")),
-                                searchPattern);
+                                        root.get("tenant")
+                                                .get("lastName")),
+                                searchPattern
+                        );
+
+                Predicate tenantEmail =
+                        criteriaBuilder.like(
+                                criteriaBuilder.lower(
+                                        root.get("tenant")
+                                                .get("email")),
+                                searchPattern
+                        );
+
+                Predicate tenantPhone =
+                        criteriaBuilder.like(
+                                root.get("tenant")
+                                        .get("phone"),
+                                searchPattern
+                        );
+
+                Predicate unitNumber =
+                        criteriaBuilder.like(
+                                criteriaBuilder.lower(
+                                        root.get("unit")
+                                                .get("unitNumber")),
+                                searchPattern
+                        );
+
+                Predicate propertyName =
+                        criteriaBuilder.like(
+                                criteriaBuilder.lower(
+                                        root.get("unit")
+                                                .get("property")
+                                                .get("propertyName")),
+                                searchPattern
+                        );
 
                 Predicate searchPredicate =
                         criteriaBuilder.or(
-                                propertyName,
                                 tenantFirstName,
-                                tenantLastName);
+                                tenantLastName,
+                                tenantEmail,
+                                tenantPhone,
+                                unitNumber,
+                                propertyName
+                        );
 
                 predicate =
                         criteriaBuilder.and(
                                 predicate,
-                                searchPredicate);
-            }
-
-            // =====================================================
-            // PROPERTY ID
-            // =====================================================
-
-            if (propertyId != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder.equal(
-                                        property.get("id"),
-                                        propertyId));
-            }
-
-            // =====================================================
-            // TENANT ID
-            // =====================================================
-
-            if (tenantId != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder.equal(
-                                        tenant.get("id"),
-                                        tenantId));
+                                searchPredicate
+                        );
             }
 
             // =====================================================
@@ -150,103 +201,38 @@ public class LeaseSpecification {
                                 predicate,
                                 criteriaBuilder.equal(
                                         root.get("status"),
-                                        status));
+                                        status)
+                        );
             }
 
             // =====================================================
-            // MINIMUM RENT
+            // START DATE
             // =====================================================
 
-            if (minRent != null) {
+            if (startDate != null) {
 
                 predicate =
                         criteriaBuilder.and(
                                 predicate,
-                                criteriaBuilder
-                                        .greaterThanOrEqualTo(
-                                                root.get(
-                                                        "monthlyRent"),
-                                                minRent));
+                                criteriaBuilder.greaterThanOrEqualTo(
+                                        root.get("startDate"),
+                                        startDate)
+                        );
             }
 
             // =====================================================
-            // MAXIMUM RENT
+            // END DATE
             // =====================================================
 
-            if (maxRent != null) {
+            if (endDate != null) {
 
                 predicate =
                         criteriaBuilder.and(
                                 predicate,
-                                criteriaBuilder
-                                        .lessThanOrEqualTo(
-                                                root.get(
-                                                        "monthlyRent"),
-                                                maxRent));
-            }
-
-            // =====================================================
-            // START DATE FROM
-            // =====================================================
-
-            if (startDateFrom != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder
-                                        .greaterThanOrEqualTo(
-                                                root.get(
-                                                        "startDate"),
-                                                startDateFrom));
-            }
-
-            // =====================================================
-            // START DATE TO
-            // =====================================================
-
-            if (startDateTo != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder
-                                        .lessThanOrEqualTo(
-                                                root.get(
-                                                        "startDate"),
-                                                startDateTo));
-            }
-
-            // =====================================================
-            // END DATE FROM
-            // =====================================================
-
-            if (endDateFrom != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder
-                                        .greaterThanOrEqualTo(
-                                                root.get(
-                                                        "endDate"),
-                                                endDateFrom));
-            }
-
-            // =====================================================
-            // END DATE TO
-            // =====================================================
-
-            if (endDateTo != null) {
-
-                predicate =
-                        criteriaBuilder.and(
-                                predicate,
-                                criteriaBuilder
-                                        .lessThanOrEqualTo(
-                                                root.get(
-                                                        "endDate"),
-                                                endDateTo));
+                                criteriaBuilder.lessThanOrEqualTo(
+                                        root.get("endDate"),
+                                        endDate)
+                        );
             }
 
             return predicate;

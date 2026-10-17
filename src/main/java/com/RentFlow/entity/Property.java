@@ -1,7 +1,5 @@
 package com.RentFlow.entity;
 
-import java.math.BigDecimal;
-
 import javax.persistence.Column;
 import javax.persistence.Entity;
 import javax.persistence.EnumType;
@@ -10,15 +8,53 @@ import javax.persistence.FetchType;
 import javax.persistence.JoinColumn;
 import javax.persistence.ManyToOne;
 import javax.persistence.Table;
+import javax.persistence.Index;
+import javax.persistence.UniqueConstraint;
 
 import com.RentFlow.enums.PropertyStatus;
 import com.RentFlow.enums.PropertyType;
 
 @Entity
-@Table(name = "properties")
+@Table(
+        name = "properties",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_property_org_physical_identity",
+                        columnNames = {
+                                "organization_id",
+                                "physical_identity_key"
+                        }
+                )
+        },
+        indexes = {
+                @Index(
+                        name = "idx_property_organization",
+                        columnList = "organization_id"
+                ),
+                @Index(
+                        name = "idx_property_org_status",
+                        columnList = "organization_id,status"
+                ),
+                @Index(
+                        name = "idx_property_org_city",
+                        columnList = "organization_id,city"
+                ),
+                @Index(
+                        name = "idx_property_org_physical_identity",
+                        columnList = "organization_id,physical_identity_key"
+                )
+        }
+)
 public class Property extends BaseEntity {
 
-    @Column(nullable = false, length = 100)
+    // =========================================================
+    // Property Information
+    // =========================================================
+
+	@Column(
+	        nullable = false,
+	        length = 150
+	)
     private String propertyName;
 
     @Column(length = 1000)
@@ -28,52 +64,119 @@ public class Property extends BaseEntity {
     @Column(nullable = false)
     private PropertyType propertyType;
 
+    // =========================================================
+    // Address
+    // =========================================================
+
     @Column(nullable = false)
     private String addressLine1;
 
+    @Column(length = 255)
     private String addressLine2;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 100)
     private String city;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 100)
     private String state;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 100)
     private String country;
 
-    @Column(nullable = false, length = 10)
+    /*
+     * Keep this aligned with PropertyRequestDTO.
+     */
+    @Column(
+            nullable = false,
+            length = 20
+    )
     private String postalCode;
 
-    @Column(nullable = false, precision = 12, scale = 2)
-    private BigDecimal monthlyRent;
-
-    @Column(nullable = false, precision = 12, scale = 2)
-    private BigDecimal securityDeposit;
-
-    @Column(precision = 12, scale = 2)
-    private BigDecimal maintenanceCharge;
-
-    private Integer bedrooms;
-
-    private Integer bathrooms;
-
-    private Double area;
-
-    private Boolean parkingAvailable;
-
-    private Boolean balconyAvailable;
+    // =========================================================
+    // Property Status
+    // =========================================================
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private PropertyStatus status;
 
+    // =========================================================
+    // Organization
+    //
+    // Organization is the SaaS tenant boundary.
+    //
+    // It represents the organization that registered/manages
+    // this Property record inside RentFlow.
+    //
+    // It is NOT automatically legal ownership of every unit.
+    // UnitOwnership handles unit-level ownership/control.
+    // =========================================================
+
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "owner_id", nullable = false)
+    @JoinColumn(
+            name = "organization_id",
+            nullable = false
+    )
+    private Organization organization;
+
+    // =========================================================
+    // Physical Identity
+    //
+    // Generated from normalized physical address information.
+    //
+    // Property name is intentionally excluded because the same
+    // physical property can be renamed.
+    //
+    // This is a duplicate-detection mechanism.
+    // It is NOT legal proof of property ownership.
+    // =========================================================
+
+    @Column(
+            name = "physical_identity_key",
+            nullable = false,
+            length = 500
+    )
+    private String physicalIdentityKey;
+
+    // =========================================================
+    // Legacy / Compatibility Owner
+    //
+    // TEMPORARY FIELD.
+    //
+    // Existing Tenant, Unit and other services still depend
+    // on property.owner.
+    //
+    // It must NOT be used as the final authorization boundary.
+    //
+    // Final authorization should be:
+    //
+    // authenticated user
+    //       ↓
+    // organization
+    //       ↓
+    // property / property access
+    //
+    // This field will be removed after dependent modules are
+    // migrated.
+    // =========================================================
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "owner_id",
+            nullable = false
+    )
     private User owner;
+
+    // =========================================================
+    // Constructor
+    // =========================================================
 
     public Property() {
     }
+
+    // =========================================================
+    // Getters and Setters
+    // =========================================================
 
     public String getPropertyName() {
         return propertyName;
@@ -147,76 +250,28 @@ public class Property extends BaseEntity {
         this.postalCode = postalCode;
     }
 
-    public BigDecimal getMonthlyRent() {
-        return monthlyRent;
-    }
-
-    public void setMonthlyRent(BigDecimal monthlyRent) {
-        this.monthlyRent = monthlyRent;
-    }
-
-    public BigDecimal getSecurityDeposit() {
-        return securityDeposit;
-    }
-
-    public void setSecurityDeposit(BigDecimal securityDeposit) {
-        this.securityDeposit = securityDeposit;
-    }
-
-    public BigDecimal getMaintenanceCharge() {
-        return maintenanceCharge;
-    }
-
-    public void setMaintenanceCharge(BigDecimal maintenanceCharge) {
-        this.maintenanceCharge = maintenanceCharge;
-    }
-
-    public Integer getBedrooms() {
-        return bedrooms;
-    }
-
-    public void setBedrooms(Integer bedrooms) {
-        this.bedrooms = bedrooms;
-    }
-
-    public Integer getBathrooms() {
-        return bathrooms;
-    }
-
-    public void setBathrooms(Integer bathrooms) {
-        this.bathrooms = bathrooms;
-    }
-
-    public Double getArea() {
-        return area;
-    }
-
-    public void setArea(Double area) {
-        this.area = area;
-    }
-
-    public Boolean getParkingAvailable() {
-        return parkingAvailable;
-    }
-
-    public void setParkingAvailable(Boolean parkingAvailable) {
-        this.parkingAvailable = parkingAvailable;
-    }
-
-    public Boolean getBalconyAvailable() {
-        return balconyAvailable;
-    }
-
-    public void setBalconyAvailable(Boolean balconyAvailable) {
-        this.balconyAvailable = balconyAvailable;
-    }
-
     public PropertyStatus getStatus() {
         return status;
     }
 
     public void setStatus(PropertyStatus status) {
         this.status = status;
+    }
+
+    public Organization getOrganization() {
+        return organization;
+    }
+
+    public void setOrganization(Organization organization) {
+        this.organization = organization;
+    }
+
+    public String getPhysicalIdentityKey() {
+        return physicalIdentityKey;
+    }
+
+    public void setPhysicalIdentityKey(String physicalIdentityKey) {
+        this.physicalIdentityKey = physicalIdentityKey;
     }
 
     public User getOwner() {

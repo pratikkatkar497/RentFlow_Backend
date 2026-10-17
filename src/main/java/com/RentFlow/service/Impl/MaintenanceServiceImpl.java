@@ -100,6 +100,26 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     }
 
     // =========================================================
+    // Get Property From Tenant
+    // Tenant → Unit → Property
+    // =========================================================
+
+    private Property getTenantProperty(Tenant tenant) {
+
+        if (tenant.getUnit() == null) {
+            throw new AccessDeniedException(
+                    "Tenant is not assigned to a unit.");
+        }
+
+        if (tenant.getUnit().getProperty() == null) {
+            throw new ResourceNotFoundException(
+                    "Tenant property not found.");
+        }
+
+        return tenant.getUnit().getProperty();
+    }
+
+    // =========================================================
     // Convert Entity → Response DTO
     // =========================================================
 
@@ -118,19 +138,33 @@ public class MaintenanceServiceImpl implements MaintenanceService {
         Tenant tenant =
                 maintenance.getTenant();
 
-        response.setPropertyId(
-                property.getId());
+        if (property != null) {
 
-        response.setPropertyName(
-                property.getPropertyName());
+            response.setPropertyId(
+                    property.getId());
 
-        response.setTenantId(
-                tenant.getId());
+            response.setPropertyName(
+                    property.getPropertyName());
+        }
 
-        response.setTenantName(
-                tenant.getFirstName()
-                        + " "
-                        + tenant.getLastName());
+        if (tenant != null) {
+
+            response.setTenantId(
+                    tenant.getId());
+
+            String firstName =
+                    tenant.getFirstName() == null
+                            ? ""
+                            : tenant.getFirstName();
+
+            String lastName =
+                    tenant.getLastName() == null
+                            ? ""
+                            : tenant.getLastName();
+
+            response.setTenantName(
+                    (firstName + " " + lastName).trim());
+        }
 
         response.setTitle(
                 maintenance.getTitle());
@@ -181,20 +215,22 @@ public class MaintenanceServiceImpl implements MaintenanceService {
         // Get logged-in tenant
         // -----------------------------------------------------
 
-        Tenant tenant = getCurrentTenant();
+        Tenant tenant =
+                getCurrentTenant();
 
         // -----------------------------------------------------
         // Tenant must be active
         // -----------------------------------------------------
 
-        if (tenant.getStatus() != TenantStatus.ACTIVE) {
+        if (tenant.getStatus() !=
+                TenantStatus.ACTIVE) {
 
             throw new AccessDeniedException(
                     "Inactive tenant cannot create maintenance requests.");
         }
 
         // -----------------------------------------------------
-        // Find property
+        // Find requested property
         // -----------------------------------------------------
 
         Property property =
@@ -205,17 +241,50 @@ public class MaintenanceServiceImpl implements MaintenanceService {
                                         "Property not found."));
 
         // -----------------------------------------------------
-        // Verify active lease
+        // Verify tenant has an ACTIVE lease
+        //
+        // Lease → Unit → Property
         // -----------------------------------------------------
 
-        leaseRepository
-                .findByTenantAndPropertyAndStatus(
-                        tenant,
-                        property,
-                        LeaseStatus.ACTIVE)
-                .orElseThrow(() ->
-                        new AccessDeniedException(
-                                "Tenant does not have an active lease for this property."));
+        Lease activeLease =
+                leaseRepository
+                        .findByTenantAndStatus(
+                                tenant,
+                                LeaseStatus.ACTIVE)
+                        .orElseThrow(() ->
+                                new AccessDeniedException(
+                                        "Tenant does not have an active lease."));
+
+        // -----------------------------------------------------
+        // Validate lease unit
+        // -----------------------------------------------------
+
+        if (activeLease.getUnit() == null) {
+
+            throw new AccessDeniedException(
+                    "Active lease is not associated with a unit.");
+        }
+
+        Property leaseProperty =
+                activeLease.getUnit().getProperty();
+
+        if (leaseProperty == null) {
+
+            throw new ResourceNotFoundException(
+                    "Property associated with active lease not found.");
+        }
+
+        // -----------------------------------------------------
+        // Tenant can only create maintenance request
+        // for the property where the active lease exists.
+        // -----------------------------------------------------
+
+        if (!leaseProperty.getId()
+                .equals(property.getId())) {
+
+            throw new AccessDeniedException(
+                    "Tenant does not have an active lease for this property.");
+        }
 
         // -----------------------------------------------------
         // Create maintenance request
@@ -224,9 +293,11 @@ public class MaintenanceServiceImpl implements MaintenanceService {
         MaintenanceRequest maintenance =
                 new MaintenanceRequest();
 
-        maintenance.setProperty(property);
+        maintenance.setProperty(
+                property);
 
-        maintenance.setTenant(tenant);
+        maintenance.setTenant(
+                tenant);
 
         maintenance.setTitle(
                 request.getTitle());
@@ -286,7 +357,8 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     @Transactional(readOnly = true)
     public List<MaintenanceResponseDTO> getAllMaintenance() {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         List<MaintenanceRequest> requests =
                 maintenanceRepository.findAll();
@@ -294,16 +366,29 @@ public class MaintenanceServiceImpl implements MaintenanceService {
         return requests.stream()
                 .filter(request -> {
 
-                    boolean isOwner =
-                            request.getProperty()
-                                    .getOwner()
-                                    .getId()
-                                    .equals(currentUser.getId());
+                    boolean isOwner = false;
 
-                    boolean isTenant =
-                            request.getTenant()
-                                    .getEmail()
-                                    .equals(currentUser.getEmail());
+                    if (request.getProperty() != null &&
+                            request.getProperty().getOwner() != null) {
+
+                        isOwner =
+                                request.getProperty()
+                                        .getOwner()
+                                        .getId()
+                                        .equals(currentUser.getId());
+                    }
+
+                    boolean isTenant = false;
+
+                    if (request.getTenant() != null &&
+                            request.getTenant().getEmail() != null) {
+
+                        isTenant =
+                                request.getTenant()
+                                        .getEmail()
+                                        .equalsIgnoreCase(
+                                                currentUser.getEmail());
+                    }
 
                     return isOwner || isTenant;
                 })
@@ -318,37 +403,38 @@ public class MaintenanceServiceImpl implements MaintenanceService {
 
     @Override
     @Transactional(readOnly = true)
-    public MaintenanceResponseDTO getMaintenanceById(Long id) {
+    public MaintenanceResponseDTO getMaintenanceById(
+            Long id) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         MaintenanceRequest maintenance =
                 maintenanceRepository
                         .findById(id)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
-                                        "Maintenance request not found."
-                                ));
+                                        "Maintenance request not found."));
 
-        // =====================================================
+        // -----------------------------------------------------
         // Validate related entities
-        // =====================================================
+        // -----------------------------------------------------
 
         if (maintenance.getProperty() == null) {
+
             throw new ResourceNotFoundException(
-                    "Property associated with maintenance request not found."
-            );
+                    "Property associated with maintenance request not found.");
         }
 
         if (maintenance.getTenant() == null) {
+
             throw new ResourceNotFoundException(
-                    "Tenant associated with maintenance request not found."
-            );
+                    "Tenant associated with maintenance request not found.");
         }
 
-        // =====================================================
+        // -----------------------------------------------------
         // OWNER CHECK
-        // =====================================================
+        // -----------------------------------------------------
 
         boolean isOwner = false;
 
@@ -361,33 +447,28 @@ public class MaintenanceServiceImpl implements MaintenanceService {
                             .equals(currentUser.getId());
         }
 
-        // =====================================================
+        // -----------------------------------------------------
         // TENANT CHECK
-        // =====================================================
+        // -----------------------------------------------------
 
         boolean isTenant =
                 maintenance.getTenant()
                         .getEmail()
                         .equalsIgnoreCase(
-                                currentUser.getEmail()
-                        );
+                                currentUser.getEmail());
 
-        // =====================================================
+        // -----------------------------------------------------
         // AUTHORIZATION
-        // =====================================================
+        // -----------------------------------------------------
 
         if (!isOwner && !isTenant) {
 
             throw new AccessDeniedException(
-                    "You are not authorized to access this maintenance request."
-            );
+                    "You are not authorized to access this maintenance request.");
         }
 
-        // =====================================================
-        // Convert Entity → DTO
-        // =====================================================
-
-        return convertToResponse(maintenance);
+        return convertToResponse(
+                maintenance);
     }
 
     // =========================================================
@@ -400,10 +481,12 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     public List<MaintenanceResponseDTO> getMaintenanceByProperty(
             Long propertyId) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         Property property =
-                propertyRepository.findById(propertyId)
+                propertyRepository.findById(
+                        propertyId)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Property not found."));
@@ -438,10 +521,12 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     public List<MaintenanceResponseDTO> getMaintenanceByTenant(
             Long tenantId) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         Tenant tenant =
-                tenantRepository.findById(tenantId)
+                tenantRepository.findById(
+                        tenantId)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Tenant not found."));
@@ -452,19 +537,24 @@ public class MaintenanceServiceImpl implements MaintenanceService {
 
         boolean isOwnTenant =
                 tenant.getEmail()
-                        .equals(currentUser.getEmail());
+                        .equalsIgnoreCase(
+                                currentUser.getEmail());
 
         // -----------------------------------------------------
         // Owner can access tenant's requests
+        //
+        // Tenant → Unit → Property → Owner
         // -----------------------------------------------------
 
         boolean isOwner = false;
 
-        if (tenant.getProperty() != null &&
-                tenant.getProperty().getOwner() != null) {
+        if (tenant.getUnit() != null &&
+                tenant.getUnit().getProperty() != null &&
+                tenant.getUnit().getProperty().getOwner() != null) {
 
             isOwner =
-                    tenant.getProperty()
+                    tenant.getUnit()
+                            .getProperty()
                             .getOwner()
                             .getId()
                             .equals(currentUser.getId());
@@ -488,13 +578,13 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     // OWNER
     // =========================================================
 
-    @Transactional
     @Override
     public MaintenanceResponseDTO updateMaintenance(
             Long id,
             UpdateMaintenanceRequestDTO request) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         MaintenanceRequest maintenance =
                 maintenanceRepository
@@ -578,7 +668,8 @@ public class MaintenanceServiceImpl implements MaintenanceService {
                 maintenanceRepository.save(
                         maintenance);
 
-        return convertToResponse(updated);
+        return convertToResponse(
+                updated);
     }
 
     // =========================================================
@@ -587,9 +678,11 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     // =========================================================
 
     @Override
-    public void startMaintenance(Long id) {
+    public void startMaintenance(
+            Long id) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         MaintenanceRequest maintenance =
                 maintenanceRepository
@@ -651,9 +744,11 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     // =========================================================
 
     @Override
-    public void resolveMaintenance(Long id) {
+    public void resolveMaintenance(
+            Long id) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         MaintenanceRequest maintenance =
                 maintenanceRepository
@@ -718,9 +813,11 @@ public class MaintenanceServiceImpl implements MaintenanceService {
     // =========================================================
 
     @Override
-    public void closeMaintenance(Long id) {
+    public void closeMaintenance(
+            Long id) {
 
-        User currentUser = getCurrentUser();
+        User currentUser =
+                getCurrentUser();
 
         MaintenanceRequest maintenance =
                 maintenanceRepository

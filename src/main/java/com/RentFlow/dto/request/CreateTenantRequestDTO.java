@@ -10,155 +10,212 @@ import javax.validation.constraints.Size;
 
 public class CreateTenantRequestDTO {
 
-	@NotBlank(message = "First name is required")
-	@Size(max = 50, message = "First name cannot exceed 50 characters")
-	private String firstName;
+    @NotBlank(message = "First name is required")
+    @Size(
+        max = 50,
+        message = "First name cannot exceed 50 characters"
+    )
+    private String firstName;
 
-	@NotBlank(message = "Last name is required")
-	@Size(max = 50, message = "Last name cannot exceed 50 characters")
-	private String lastName;
+    @NotBlank(message = "Last name is required")
+    @Size(
+        max = 50,
+        message = "Last name cannot exceed 50 characters"
+    )
+    private String lastName;
 
-	@NotBlank(message = "Email is required")
-	@Email(message = "Invalid email")
-	@Size(max = 100, message = "Email cannot exceed 100 characters")
-	private String email;
+    @NotBlank(message = "Email is required")
+    @Email(message = "Invalid email")
+    @Size(
+        max = 100,
+        message = "Email cannot exceed 100 characters"
+    )
+    private String email;
 
-	@NotBlank(message = "Phone number is required")
-	@Pattern(regexp = "^[0-9]{10}$", message = "Phone number must contain exactly 10 digits")
-	private String phone;
+    @NotBlank(message = "Phone number is required")
+    @Pattern(
+        regexp = "^[0-9]{10}$",
+        message = "Phone number must contain exactly 10 digits"
+    )
+    private String phone;
 
-	@NotBlank(message = "Password is required")
-	@Size(min = 6, max = 100, message = "Password must contain 6 to 100 characters")
-	private String password;
+    @NotBlank(message = "Password is required")
+    @Size(
+        min = 8,
+        max = 100,
+        message = "Password must contain 8 to 100 characters"
+    )
+    private String password;
 
-	@Size(max = 20, message = "Gender cannot exceed 20 characters")
-	private String gender;
+    @Size(
+        max = 20,
+        message = "Gender cannot exceed 20 characters"
+    )
+    private String gender;
 
-	@Size(max = 100, message = "Occupation cannot exceed 100 characters")
-	private String occupation;
+    @Size(
+        max = 100,
+        message = "Occupation cannot exceed 100 characters"
+    )
+    private String occupation;
 
-	@Size(max = 150, message = "Company name cannot exceed 150 characters")
-	private String companyName;
+    @Size(
+        max = 150,
+        message = "Company name cannot exceed 150 characters"
+    )
+    private String companyName;
 
-	@Pattern(regexp = "^[0-9]{12}$", message = "Aadhaar number must contain exactly 12 digits")
-	private String aadhaarNumber;
+    @Pattern(
+        regexp = "^[0-9]{12}$",
+        message = "Aadhaar number must contain exactly 12 digits"
+    )
+    private String aadhaarNumber;
 
-	@Size(max = 500, message = "Permanent address cannot exceed 500 characters")
-	private String permanentAddress;
+    @Size(
+        max = 500,
+        message = "Permanent address cannot exceed 500 characters"
+    )
+    private String permanentAddress;
 
-	@Pattern(regexp = "^[0-9]{10}$", message = "Emergency contact must contain exactly 10 digits")
-	private String emergencyContact;
+    @Pattern(
+        regexp = "^[0-9]{10}$",
+        message = "Emergency contact must contain exactly 10 digits"
+    )
+    private String emergencyContact;
 
-	@NotNull(message = "Move in date is required")
-	private LocalDate moveInDate;
+    @NotNull(message = "Move in date is required")
+    private LocalDate moveInDate;
 
-	@NotNull(message = "Property Id is required")
-	private Long propertyId;
+    /*
+     * New architecture:
+     *
+     * Tenant must be assigned to a physical Unit.
+     */
+    @NotNull(message = "Unit Id is required")
+    private Long unitId;
 
-	public CreateTenantRequestDTO() {
-	}
+    /*
+     * Temporary compatibility field.
+     *
+     * Existing frontend/API clients may still send propertyId.
+     *
+     * The backend will NOT trust this value for ownership.
+     * Property will be derived from Unit.
+     */
+    private Long propertyId;
 
-	public String getFirstName() {
-		return firstName;
-	}
+    public CreateTenantRequestDTO() {
+    }
 
-	public void setFirstName(String firstName) {
-		this.firstName = firstName;
-	}
+    public String getFirstName() {
+        return firstName;
+    }
 
-	public String getLastName() {
-		return lastName;
-	}
+    public void setFirstName(String firstName) {
+        this.firstName = firstName;
+    }
 
-	public void setLastName(String lastName) {
-		this.lastName = lastName;
-	}
+    public String getLastName() {
+        return lastName;
+    }
 
-	public String getEmail() {
-		return email;
-	}
+    public void setLastName(String lastName) {
+        this.lastName = lastName;
+    }
 
-	public void setEmail(String email) {
-		this.email = email;
-	}
+    public String getEmail() {
+        return email;
+    }
 
-	public String getPhone() {
-		return phone;
-	}
+    public void setEmail(String email) {
+        this.email = email;
+    }
 
-	public void setPhone(String phone) {
-		this.phone = phone;
-	}
+    public String getPhone() {
+        return phone;
+    }
 
-	public String getPassword() {
-		return password;
-	}
+    public void setPhone(String phone) {
+        this.phone = phone;
+    }
 
-	public void setPassword(String password) {
-		this.password = password;
-	}
+    public String getPassword() {
+        return password;
+    }
 
-	public String getGender() {
-		return gender;
-	}
+    public void setPassword(String password) {
+        this.password = password;
+    }
 
-	public void setGender(String gender) {
-		this.gender = gender;
-	}
+    public String getGender() {
+        return gender;
+    }
 
-	public String getOccupation() {
-		return occupation;
-	}
+    public void setGender(String gender) {
+        this.gender = gender;
+    }
 
-	public void setOccupation(String occupation) {
-		this.occupation = occupation;
-	}
+    public String getOccupation() {
+        return occupation;
+    }
 
-	public String getCompanyName() {
-		return companyName;
-	}
+    public void setOccupation(String occupation) {
+        this.occupation = occupation;
+    }
 
-	public void setCompanyName(String companyName) {
-		this.companyName = companyName;
-	}
+    public String getCompanyName() {
+        return companyName;
+    }
 
-	public String getAadhaarNumber() {
-		return aadhaarNumber;
-	}
+    public void setCompanyName(String companyName) {
+        this.companyName = companyName;
+    }
 
-	public void setAadhaarNumber(String aadhaarNumber) {
-		this.aadhaarNumber = aadhaarNumber;
-	}
+    public String getAadhaarNumber() {
+        return aadhaarNumber;
+    }
 
-	public String getPermanentAddress() {
-		return permanentAddress;
-	}
+    public void setAadhaarNumber(String aadhaarNumber) {
+        this.aadhaarNumber = aadhaarNumber;
+    }
 
-	public void setPermanentAddress(String permanentAddress) {
-		this.permanentAddress = permanentAddress;
-	}
+    public String getPermanentAddress() {
+        return permanentAddress;
+    }
 
-	public String getEmergencyContact() {
-		return emergencyContact;
-	}
+    public void setPermanentAddress(String permanentAddress) {
+        this.permanentAddress = permanentAddress;
+    }
 
-	public void setEmergencyContact(String emergencyContact) {
-		this.emergencyContact = emergencyContact;
-	}
+    public String getEmergencyContact() {
+        return emergencyContact;
+    }
 
-	public LocalDate getMoveInDate() {
-		return moveInDate;
-	}
+    public void setEmergencyContact(String emergencyContact) {
+        this.emergencyContact = emergencyContact;
+    }
 
-	public void setMoveInDate(LocalDate moveInDate) {
-		this.moveInDate = moveInDate;
-	}
+    public LocalDate getMoveInDate() {
+        return moveInDate;
+    }
 
-	public Long getPropertyId() {
-		return propertyId;
-	}
+    public void setMoveInDate(LocalDate moveInDate) {
+        this.moveInDate = moveInDate;
+    }
 
-	public void setPropertyId(Long propertyId) {
-		this.propertyId = propertyId;
-	}
+    public Long getUnitId() {
+        return unitId;
+    }
+
+    public void setUnitId(Long unitId) {
+        this.unitId = unitId;
+    }
+
+    public Long getPropertyId() {
+        return propertyId;
+    }
+
+    public void setPropertyId(Long propertyId) {
+        this.propertyId = propertyId;
+    }
 }

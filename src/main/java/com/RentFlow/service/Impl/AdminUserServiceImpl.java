@@ -19,19 +19,25 @@ import com.RentFlow.service.AdminUserService;
 
 @Service
 @Transactional
-public class AdminUserServiceImpl implements AdminUserService {
+public class AdminUserServiceImpl
+        implements AdminUserService {
 
     private final UserRepository userRepository;
 
-    public AdminUserServiceImpl(UserRepository userRepository) {
-        this.userRepository = userRepository;
+    public AdminUserServiceImpl(
+            UserRepository userRepository) {
+
+        this.userRepository =
+                userRepository;
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<AdminUserResponseDTO> getAllUsers() {
+    public List<AdminUserResponseDTO>
+            getAllUsers() {
 
-        return userRepository.findAllByOrderByIdDesc()
+        return userRepository
+                .findAllByOrderByIdDesc()
                 .stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -39,91 +45,168 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     @Transactional(readOnly = true)
-    public AdminUserResponseDTO getUserById(Long id) {
+    public AdminUserResponseDTO getUserById(
+            Long id) {
 
-        User user = userRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found with id: " + id));
+        User user =
+                userRepository
+                        .findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "User not found with id: "
+                                                + id));
 
-        return mapToResponse(user);
+        return mapToResponse(
+                user);
     }
 
     @Override
-    @Transactional
-    public AdminUserResponseDTO updateUserStatus(Long id, boolean enabled) {
+    public AdminUserResponseDTO updateUserStatus(
+            Long id,
+            boolean enabled) {
 
-        User user = userRepository.findById(id)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "User not found with id: " + id));
+        User user =
+                userRepository
+                        .findById(id)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "User not found with id: "
+                                                + id));
 
-        // Prevent SUPER_ADMIN from disabling their own account
-        if (!enabled
-                && user.getRole() != null
-                && user.getRole().getName() == RoleType.SUPER_ADMIN) {
+        RoleType role =
+                user.getRole() != null
+                        ? user.getRole().getName()
+                        : null;
+
+        // =====================================================
+        // SUPER_ADMIN protection
+        // =====================================================
+
+        if (role == RoleType.SUPER_ADMIN
+                && !enabled) {
 
             Authentication authentication =
-                    SecurityContextHolder.getContext().getAuthentication();
+                    SecurityContextHolder
+                            .getContext()
+                            .getAuthentication();
 
-            String currentEmail = authentication.getName();
+            String currentEmail =
+                    authentication != null
+                            ? authentication.getName()
+                            : null;
 
-            if (user.getEmail().equalsIgnoreCase(currentEmail)) {
+            // ---------------------------------------------
+            // Cannot disable yourself
+            // ---------------------------------------------
+
+            if (currentEmail != null
+                    && user.getEmail() != null
+                    && user.getEmail()
+                            .equalsIgnoreCase(
+                                    currentEmail)) {
+
                 throw new BusinessException(
                         "You cannot disable your own SUPER_ADMIN account");
             }
 
-            // Prevent disabling the last active SUPER_ADMIN
+            // ---------------------------------------------
+            // Cannot disable last active SUPER_ADMIN
+            // ---------------------------------------------
+
             long activeSuperAdmins =
-                    userRepository.countByRole_NameAndEnabledTrue(
-                            RoleType.SUPER_ADMIN);
+                    userRepository
+                            .countByRole_NameAndEnabledTrue(
+                                    RoleType.SUPER_ADMIN);
 
             if (activeSuperAdmins <= 1) {
+
                 throw new BusinessException(
                         "Cannot disable the last active SUPER_ADMIN");
             }
         }
 
-        user.setEnabled(enabled);
+        // =====================================================
+        // Primary OWNER protection
+        // =====================================================
 
-        User savedUser = userRepository.save(user);
+        if (role == RoleType.OWNER
+                && !enabled
+                && user.getOrganization() != null) {
 
-        return mapToResponse(savedUser);
+            Organization organization =
+                    user.getOrganization();
+
+            if (organization.getOwner() != null
+                    && organization.getOwner()
+                            .getId()
+                            .equals(user.getId())) {
+
+                throw new BusinessException(
+                        "Primary organization owner cannot be disabled. "
+                                + "Suspend the organization instead.");
+            }
+        }
+
+        user.setEnabled(
+                enabled);
+
+        User savedUser =
+                userRepository.save(
+                        user);
+
+        return mapToResponse(
+                savedUser);
     }
 
-    private AdminUserResponseDTO mapToResponse(User user) {
+    private AdminUserResponseDTO mapToResponse(
+            User user) {
 
         AdminUserResponseDTO response =
                 new AdminUserResponseDTO();
 
-        response.setId(user.getId());
-        response.setFirstName(user.getFirstName());
-        response.setLastName(user.getLastName());
-        response.setEmail(user.getEmail());
-        response.setPhone(user.getPhone());
-        response.setEnabled(user.getEnabled());
+        response.setId(
+                user.getId());
+
+        response.setFirstName(
+                user.getFirstName());
+
+        response.setLastName(
+                user.getLastName());
+
+        response.setEmail(
+                user.getEmail());
+
+        response.setPhone(
+                user.getPhone());
+
+        response.setEnabled(
+                user.getEnabled());
 
         if (user.getRole() != null) {
+
             response.setRole(
-                    user.getRole().getName().name()
-            );
+                    user.getRole()
+                            .getName()
+                            .name());
         }
 
         Organization organization =
                 user.getOrganization();
 
         if (organization != null) {
+
             response.setOrganizationId(
-                    organization.getId()
-            );
+                    organization.getId());
 
             response.setOrganizationName(
-                    organization.getName()
-            );
+                    organization.getName());
         }
 
-        response.setCreatedAt(user.getCreatedAt());
-        response.setUpdatedAt(user.getUpdatedAt());
+        response.setCreatedAt(
+                user.getCreatedAt());
+
+        response.setUpdatedAt(
+                user.getUpdatedAt());
 
         return response;
     }

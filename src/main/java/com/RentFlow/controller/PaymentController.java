@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.RentFlow.constant.AppConstants;
 import com.RentFlow.dto.request.CreatePaymentRequestDTO;
 import com.RentFlow.dto.request.GeneratePaymentRequestDTO;
+import com.RentFlow.dto.request.MarkPaymentPaidRequestDTO;
 import com.RentFlow.dto.request.UpdatePaymentRequestDTO;
 import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.dto.response.PaymentResponseDTO;
@@ -182,22 +183,32 @@ public class PaymentController {
     // OWNER / MANAGER
     // =========================================================
 
-    @PatchMapping("/{paymentId}/pay")
-    public ResponseEntity<ApiResponse<PaymentResponseDTO>>
-            markPaymentAsPaid(
-                    @PathVariable Long paymentId) {
+ // =========================================================
+ // Mark Payment As Paid
+ // OWNER / MANAGER
+ // =========================================================
 
-        PaymentResponseDTO response =
-                paymentService.markPaymentAsPaid(
-                        paymentId);
+ @PatchMapping("/{paymentId}/pay")
+ public ResponseEntity<ApiResponse<PaymentResponseDTO>>
+         markPaymentAsPaid(
 
-        return ResponseEntity.ok(
-                new ApiResponse<>(
-                        true,
-                        "Payment marked as paid successfully",
-                        response));
-    }
+                 @PathVariable Long paymentId,
 
+                 @Valid
+                 @RequestBody
+                 MarkPaymentPaidRequestDTO request) {
+
+     PaymentResponseDTO response =
+             paymentService.markPaymentAsPaid(
+                     paymentId,
+                     request);
+
+     return ResponseEntity.ok(
+             new ApiResponse<>(
+                     true,
+                     "Payment marked as paid successfully",
+                     response));
+ }
     // =========================================================
     // Get Payments By Status
     // OWNER / MANAGER

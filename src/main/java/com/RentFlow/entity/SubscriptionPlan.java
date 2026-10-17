@@ -38,6 +38,9 @@ public class SubscriptionPlan {
     private Integer maxTenants;
 
     @Column(nullable = false)
+    private Integer maxUnits;
+
+    @Column(nullable = false)
     private Integer maxUsers;
 
     @Column(nullable = false)
@@ -52,6 +55,7 @@ public class SubscriptionPlan {
             BillingCycle billingCycle,
             Integer maxProperties,
             Integer maxTenants,
+            Integer maxUnits,
             Integer maxUsers) {
 
         this.name = name;
@@ -59,6 +63,7 @@ public class SubscriptionPlan {
         this.billingCycle = billingCycle;
         this.maxProperties = maxProperties;
         this.maxTenants = maxTenants;
+        this.maxUnits = maxUnits;
         this.maxUsers = maxUsers;
         this.active = true;
     }
@@ -109,6 +114,14 @@ public class SubscriptionPlan {
 
     public void setMaxTenants(Integer maxTenants) {
         this.maxTenants = maxTenants;
+    }
+
+    public Integer getMaxUnits() {
+        return maxUnits;
+    }
+
+    public void setMaxUnits(Integer maxUnits) {
+        this.maxUnits = maxUnits;
     }
 
     public Integer getMaxUsers() {

@@ -1,49 +1,69 @@
-package com.RentFlow.entity;
 
-import java.time.LocalDateTime;
+package com.RentFlow.entity;
 
 import javax.persistence.Column;
 import javax.persistence.Entity;
+import javax.persistence.EnumType;
+import javax.persistence.Enumerated;
 import javax.persistence.FetchType;
-import javax.persistence.GeneratedValue;
-import javax.persistence.GenerationType;
-import javax.persistence.Id;
+import javax.persistence.Index;
 import javax.persistence.JoinColumn;
 import javax.persistence.ManyToOne;
-import javax.persistence.PrePersist;
-import javax.persistence.PreUpdate;
 import javax.persistence.Table;
 
+import com.RentFlow.enums.OrganizationStatus;
+
 @Entity
-@Table(name = "organizations")
-public class Organization {
+@Table(
+        name = "organizations",
+        indexes = {
+                @Index(
+                        name = "idx_organization_status",
+                        columnList = "status"
+                )
+        }
+)
+public class Organization extends BaseEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false, length = 100)
+    @Column(
+            nullable = false,
+            length = 100
+    )
     private String name;
 
     @Column(length = 255)
     private String description;
 
-    @Column(nullable = false, unique = true, length = 100)
+    @Column(
+            nullable = false,
+            unique = true,
+            length = 100
+    )
     private String slug;
 
-    @Column(nullable = false)
-    private Boolean active = true;
+    /*
+     * Organization lifecycle.
+     *
+     * ACTIVE    -> normal operation
+     * SUSPENDED -> temporarily blocked
+     * CLOSED    -> permanently closed
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(
+            nullable = false,
+            length = 20
+    )
+    private OrganizationStatus status =
+            OrganizationStatus.ACTIVE;
 
-    // Primary owner of this organization
+    /*
+     * Primary business owner/contact.
+     *
+     * This is NOT the authorization boundary.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "owner_id")
     private User owner;
-
-    @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
-
-    @Column(nullable = false)
-    private LocalDateTime updatedAt;
 
     public Organization() {
     }
@@ -56,30 +76,7 @@ public class Organization {
         this.name = name;
         this.description = description;
         this.slug = slug;
-        this.active = true;
-    }
-
-    @PrePersist
-    protected void onCreate() {
-
-        LocalDateTime now = LocalDateTime.now();
-
-        this.createdAt = now;
-        this.updatedAt = now;
-    }
-
-    @PreUpdate
-    protected void onUpdate() {
-
-        this.updatedAt = LocalDateTime.now();
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
+        this.status = OrganizationStatus.ACTIVE;
     }
 
     public String getName() {
@@ -94,7 +91,9 @@ public class Organization {
         return description;
     }
 
-    public void setDescription(String description) {
+    public void setDescription(
+            String description) {
+
         this.description = description;
     }
 
@@ -106,12 +105,14 @@ public class Organization {
         this.slug = slug;
     }
 
-    public Boolean getActive() {
-        return active;
+    public OrganizationStatus getStatus() {
+        return status;
     }
 
-    public void setActive(Boolean active) {
-        this.active = active;
+    public void setStatus(
+            OrganizationStatus status) {
+
+        this.status = status;
     }
 
     public User getOwner() {
@@ -121,12 +122,5 @@ public class Organization {
     public void setOwner(User owner) {
         this.owner = owner;
     }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public LocalDateTime getUpdatedAt() {
-        return updatedAt;
-    }
 }
+

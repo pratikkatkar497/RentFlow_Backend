@@ -1,56 +1,63 @@
 package com.RentFlow.service;
 
+import java.time.LocalDate;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import com.RentFlow.dto.request.CreateLeaseRequestDTO;
-import com.RentFlow.dto.request.LeaseFilterRequestDTO;
 import com.RentFlow.dto.request.UpdateLeaseRequestDTO;
 import com.RentFlow.dto.response.LeaseResponseDTO;
-import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.enums.LeaseStatus;
 
 public interface LeaseService {
+	
+	void updateExpiredLeases();
 
-    // Create a new lease
-    LeaseResponseDTO createLease(CreateLeaseRequestDTO request);
-    
- // Automatically expire active leases whose end date has passed
-    void updateExpiredLeases();
+	void sendLeaseExpiryNotifications();
 
-    // Get all leases belonging to logged-in owner
-    PageResponseDTO<LeaseResponseDTO> getAllLeases(
-            int page,
-            int size,
-            String sortBy,
-            String direction,
-            LeaseStatus status);
+    LeaseResponseDTO createLease(
+            CreateLeaseRequestDTO request,
+            String email);
 
-    // Get lease by ID
-    LeaseResponseDTO getLeaseById(Long leaseId);
-    
-    PageResponseDTO<LeaseResponseDTO> filterLeases(
-            LeaseFilterRequestDTO request,
-            int page,
-            int size,
-            String sortBy,
-            String direction);
+    LeaseResponseDTO getLeaseById(
+            Long leaseId,
+            String email);
 
-    // Get all leases for logged-in owner's properties
-    PageResponseDTO<LeaseResponseDTO> getMyLeases(
-            int page,
-            int size,
-            String sortBy,
-            String direction);
+    Page<LeaseResponseDTO> getMyLeases(
+            String email,
+            Pageable pageable);
 
-    // Update lease details
+    Page<LeaseResponseDTO> getMyLeasesByStatus(
+            String email,
+            LeaseStatus status,
+            Pageable pageable);
+
     LeaseResponseDTO updateLease(
             Long leaseId,
-            UpdateLeaseRequestDTO request);
-    
-    void sendLeaseExpiryNotifications();
+            UpdateLeaseRequestDTO request,
+            String email);
 
-    // Activate lease
-    LeaseResponseDTO activateLease(Long leaseId);
+    LeaseResponseDTO activateLease(
+            Long leaseId,
+            String email);
 
-    // Terminate lease
-    LeaseResponseDTO terminateLease(Long leaseId);
-    LeaseResponseDTO getMyLease();
+    LeaseResponseDTO terminateLease(
+            Long leaseId,
+            String email);
+
+    Page<LeaseResponseDTO> getTenantLeases(
+            String email,
+            Pageable pageable);
+
+    LeaseResponseDTO getMyActiveLease(
+            String email);
+
+    Page<LeaseResponseDTO> filterLeases(
+            String email,
+            String search,
+            LeaseStatus status,
+            LocalDate startDate,
+            LocalDate endDate,
+            Pageable pageable);
 }

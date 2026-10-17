@@ -18,11 +18,22 @@ import com.RentFlow.enums.LeaseStatus;
 @Table(name = "leases")
 public class Lease extends BaseEntity {
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "property_id", nullable = false)
-    private Property property;
+    /*
+     * The Unit is the actual rentable asset.
+     *
+     * Property represents the building.
+     * Unit represents an individual flat inside that building.
+     *
+     * A lease must therefore belong to a Unit.
+     */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "unit_id", nullable = false)
+    private Unit unit;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    /*
+     * Tenant who occupies the unit under this lease.
+     */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "tenant_id", nullable = false)
     private Tenant tenant;
 
@@ -39,18 +50,28 @@ public class Lease extends BaseEntity {
     private LocalDate endDate;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
+    @Column(nullable = false, length = 30)
     private LeaseStatus status;
+
+
+    // =========================================================
+    // Constructors
+    // =========================================================
 
     public Lease() {
     }
 
-    public Property getProperty() {
-        return property;
+
+    // =========================================================
+    // Getters and Setters
+    // =========================================================
+
+    public Unit getUnit() {
+        return unit;
     }
 
-    public void setProperty(Property property) {
-        this.property = property;
+    public void setUnit(Unit unit) {
+        this.unit = unit;
     }
 
     public Tenant getTenant() {

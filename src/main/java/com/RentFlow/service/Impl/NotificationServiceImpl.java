@@ -1,9 +1,12 @@
+
 package com.RentFlow.service.Impl;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -25,40 +28,37 @@ import com.RentFlow.service.NotificationService;
 public class NotificationServiceImpl
         implements NotificationService {
 
+    private static final Logger logger =
+            LoggerFactory.getLogger(NotificationServiceImpl.class);
+
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
+    private final NotificationPersistenceService persistenceService;
 
     public NotificationServiceImpl(
             NotificationRepository notificationRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            NotificationPersistenceService persistenceService) {
 
-        this.notificationRepository =
-                notificationRepository;
-
-        this.userRepository =
-                userRepository;
+        this.notificationRepository = notificationRepository;
+        this.userRepository = userRepository;
+        this.persistenceService = persistenceService;
     }
-
-    // =========================================================
-    // Get Current User
-    // =========================================================
 
     private User getCurrentUser() {
 
         Authentication authentication =
-                SecurityContextHolder
-                        .getContext()
-                        .getAuthentication();
+                SecurityContextHolder.getContext().getAuthentication();
 
-        if (authentication == null ||
-                !authentication.isAuthenticated()) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
 
             throw new AccessDeniedException(
                     "User is not authenticated");
         }
 
-        String email =
-                authentication.getName();
+        String email = authentication.getName();
 
         return userRepository.findByEmail(email)
                 .orElseThrow(() ->
@@ -66,37 +66,24 @@ public class NotificationServiceImpl
                                 "User not found"));
     }
 
-    // =========================================================
-    // Get My Notifications
-    // =========================================================
-
     @Override
     @Transactional(readOnly = true)
-    public List<NotificationResponseDTO>
-            getMyNotifications() {
+    public List<NotificationResponseDTO> getMyNotifications() {
 
-        User currentUser =
-                getCurrentUser();
+        User currentUser = getCurrentUser();
 
         return notificationRepository
-                .findByUserOrderByCreatedAtDesc(
-                        currentUser)
+                .findByUserOrderByCreatedAtDesc(currentUser)
                 .stream()
                 .map(this::convertToResponse)
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // Get My Unread Notifications
-    // =========================================================
-
     @Override
     @Transactional(readOnly = true)
-    public List<NotificationResponseDTO>
-            getMyUnreadNotifications() {
+    public List<NotificationResponseDTO> getMyUnreadNotifications() {
 
-        User currentUser =
-                getCurrentUser();
+        User currentUser = getCurrentUser();
 
         return notificationRepository
                 .findByUserAndStatusOrderByCreatedAtDesc(
@@ -107,75 +94,53 @@ public class NotificationServiceImpl
                 .collect(Collectors.toList());
     }
 
-    // =========================================================
-    // Get Unread Count
-    // =========================================================
-
     @Override
     @Transactional(readOnly = true)
     public long getUnreadCount() {
 
-        User currentUser =
-                getCurrentUser();
+        User currentUser = getCurrentUser();
 
-        return notificationRepository
-                .countByUserAndStatus(
-                        currentUser,
-                        NotificationStatus.UNREAD);
+        return notificationRepository.countByUserAndStatus(
+                currentUser,
+                NotificationStatus.UNREAD);
     }
 
-    // =========================================================
-    // Mark One As Read
-    // =========================================================
-
     @Override
-    public void markAsRead(
-            Long notificationId) {
+    public void markAsRead(Long notificationId) {
 
-        User currentUser =
-                getCurrentUser();
+        if (notificationId == null) {
+            throw new IllegalArgumentException(
+                    "Notification ID is required");
+        }
 
-        Notification notification =
-                notificationRepository
-                        .findById(notificationId)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Notification not found"));
+        User currentUser = getCurrentUser();
 
-        /*
-         * Security:
-         * User can only modify own notification.
-         */
-        if (!notification.getUser()
-                .getId()
+        Notification notification = notificationRepository
+                .findById(notificationId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Notification not found"));
+
+        if (!notification.getUser().getId()
                 .equals(currentUser.getId())) {
 
             throw new AccessDeniedException(
                     "You are not authorized to update this notification");
         }
 
-        if (notification.getStatus() ==
-                NotificationStatus.READ) {
-
+        if (notification.getStatus() == NotificationStatus.READ) {
             return;
         }
 
-        notification.setStatus(
-                NotificationStatus.READ);
+        notification.setStatus(NotificationStatus.READ);
 
-        notificationRepository.save(
-                notification);
+        notificationRepository.save(notification);
     }
-
-    // =========================================================
-    // Mark All As Read
-    // =========================================================
 
     @Override
     public void markAllAsRead() {
 
-        User currentUser =
-                getCurrentUser();
+        User currentUser = getCurrentUser();
 
         List<Notification> notifications =
                 notificationRepository
@@ -187,21 +152,19 @@ public class NotificationServiceImpl
             return;
         }
 
-        for (Notification notification :
-                notifications) {
-
-            notification.setStatus(
-                    NotificationStatus.READ);
+        for (Notification notification : notifications) {
+            notification.setStatus(NotificationStatus.READ);
         }
 
-        notificationRepository.saveAll(
-                notifications);
+        notificationRepository.saveAll(notifications);
     }
 
-    // =========================================================
-    // Create Notification
-    // =========================================================
-
+    /*
+     * Backward-compatible path for notifications that do not
+     * have a stable event identifier.
+     *
+     * These notifications are not deduplicated by event_key.
+     */
     @Override
     public void createNotification(
             Long userId,
@@ -209,95 +172,127 @@ public class NotificationServiceImpl
             String title,
             String message) {
 
-    	if (userId == null) {
-    	    throw new IllegalArgumentException(
-    	            "User ID is required");
-    	}
+        validateNotification(userId, type, title, message);
 
-    	if (type == null) {
-    	    throw new IllegalArgumentException(
-    	            "Notification type is required");
-    	}
-
-    	if (title == null || title.trim().isEmpty()) {
-    	    throw new IllegalArgumentException(
-    	            "Notification title is required");
-    	}
-
-    	if (title.trim().length() > 150) {
-    	    throw new IllegalArgumentException(
-    	            "Notification title must not exceed 150 characters");
-    	}
-
-    	if (message == null || message.trim().isEmpty()) {
-    	    throw new IllegalArgumentException(
-    	            "Notification message is required");
-    	}
-
-    	if (message.trim().length() > 1000) {
-    	    throw new IllegalArgumentException(
-    	            "Notification message must not exceed 1000 characters");
-    	}
-
-        User user =
-                userRepository.findById(userId)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "User not found"));
-
-        Notification notification =
-                new Notification();
-
-        notification.setUser(user);
-
-        notification.setType(type);
-
-        notification.setTitle(title);
-
-        notification.setMessage(message);
-
-        notification.setStatus(
-                NotificationStatus.UNREAD);
-
-        notification.setCreatedAt(
-                LocalDateTime.now());
-
-        notificationRepository.save(
-                notification);
+        persistenceService.saveNotification(
+                userId,
+                type,
+                title.trim(),
+                message.trim(),
+                null);
     }
 
-    // =========================================================
-    // Entity → DTO
-    // =========================================================
+    /*
+     * Idempotent path for notifications associated with a
+     * stable business event.
+     */
+    @Override
+    public void createNotification(
+            Long userId,
+            NotificationType type,
+            String title,
+            String message,
+            String eventKey) {
 
-    private NotificationResponseDTO
-            convertToResponse(
-                    Notification notification) {
+        validateNotification(userId, type, title, message);
 
-        NotificationResponseDTO response =
-                new NotificationResponseDTO();
+        if (eventKey == null || eventKey.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Event key is required for idempotent notifications");
+        }
 
-        response.setId(
-                notification.getId());
+        String normalizedEventKey = eventKey.trim();
 
-        response.setType(
-                notification.getType());
+        if (normalizedEventKey.length() > 150) {
+            throw new IllegalArgumentException(
+                    "Event key must not exceed 150 characters");
+        }
 
-        response.setTitle(
-                notification.getTitle());
+        User user = userRepository.findById(userId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "User not found"));
 
-        response.setMessage(
-                notification.getMessage());
+        /*
+         * Fast path only. The unique database constraint is
+         * still required to protect concurrent requests.
+         */
+        if (notificationRepository.existsByUserAndEventKey(
+                user, normalizedEventKey)) {
+            return;
+        }
 
-        response.setStatus(
-                notification.getStatus());
+        try {
+            persistenceService.saveNotification(
+                    userId,
+                    type,
+                    title.trim(),
+                    message.trim(),
+                    normalizedEventKey);
 
-        response.setCreatedAt(
-                notification.getCreatedAt());
+        } catch (DataIntegrityViolationException exception) {
 
-        return response;
+            /*
+             * The insert transaction has already rolled back
+             * because persistenceService is a separate bean
+             * using REQUIRES_NEW.
+             *
+             * Only suppress the error if the event really
+             * already exists. Do not hide unrelated constraints.
+             */
+            boolean duplicateExists =
+                    notificationRepository.existsByUserAndEventKey(
+                            user, normalizedEventKey);
+
+            if (duplicateExists) {
+                logger.debug(
+                        "Notification already exists for user {} and event {}",
+                        userId,
+                        normalizedEventKey);
+                return;
+            }
+
+            throw exception;
+        }
     }
-    
+
+    private void validateNotification(
+            Long userId,
+            NotificationType type,
+            String title,
+            String message) {
+
+        if (userId == null) {
+            throw new IllegalArgumentException(
+                    "User ID is required");
+        }
+
+        if (type == null) {
+            throw new IllegalArgumentException(
+                    "Notification type is required");
+        }
+
+        if (title == null || title.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Notification title is required");
+        }
+
+        if (title.trim().length() > 150) {
+            throw new IllegalArgumentException(
+                    "Notification title must not exceed 150 characters");
+        }
+
+        if (message == null || message.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Notification message is required");
+        }
+
+        if (message.trim().length() > 1000) {
+            throw new IllegalArgumentException(
+                    "Notification message must not exceed 1000 characters");
+        }
+    }
+
     @Override
     @Transactional(readOnly = true)
     public boolean notificationExists(
@@ -305,15 +300,8 @@ public class NotificationServiceImpl
             NotificationType type,
             String message) {
 
-        if (userId == null) {
-            return false;
-        }
-
-        if (type == null) {
-            return false;
-        }
-
-        if (message == null || message.trim().isEmpty()) {
+        if (userId == null || type == null
+                || message == null || message.trim().isEmpty()) {
             return false;
         }
 
@@ -322,10 +310,25 @@ public class NotificationServiceImpl
                         new ResourceNotFoundException(
                                 "User not found"));
 
-        return notificationRepository
-                .existsByUserAndTypeAndMessage(
-                        user,
-                        type,
-                        message);
+        return notificationRepository.existsByUserAndTypeAndMessage(
+                user,
+                type,
+                message);
+    }
+
+    private NotificationResponseDTO convertToResponse(
+            Notification notification) {
+
+        NotificationResponseDTO response =
+                new NotificationResponseDTO();
+
+        response.setId(notification.getId());
+        response.setType(notification.getType());
+        response.setTitle(notification.getTitle());
+        response.setMessage(notification.getMessage());
+        response.setStatus(notification.getStatus());
+        response.setCreatedAt(notification.getCreatedAt());
+
+        return response;
     }
 }

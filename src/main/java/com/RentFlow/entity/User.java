@@ -26,25 +26,31 @@ public class User extends BaseEntity {
     @Column(nullable = false, unique = true, length = 15)
     private String phone;
 
+    /*
+     * false means the account cannot authenticate.
+     *
+     * A valid JWT must NOT be enough to bypass this.
+     */
     @Column(nullable = false)
     private Boolean enabled = true;
 
+    /*
+     * Every user must have exactly one role.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "role_id", nullable = false)
     private Role role;
 
+    /*
+     * Organization is nullable only for SUPER_ADMIN.
+     *
+     * OWNER / MANAGER / TENANT must always belong
+     * to an organization.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "organization_id")
     private Organization organization;
-    
-    public Organization getOrganization() {
-        return organization;
-    }
 
-    public void setOrganization(Organization organization) {
-        this.organization = organization;
-    }
-    
     public User() {
     }
 
@@ -102,5 +108,13 @@ public class User extends BaseEntity {
 
     public void setRole(Role role) {
         this.role = role;
+    }
+
+    public Organization getOrganization() {
+        return organization;
+    }
+
+    public void setOrganization(Organization organization) {
+        this.organization = organization;
     }
 }

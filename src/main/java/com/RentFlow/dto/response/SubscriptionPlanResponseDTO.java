@@ -7,12 +7,21 @@ import com.RentFlow.enums.BillingCycle;
 public class SubscriptionPlanResponseDTO {
 
     private Long id;
+
     private String name;
+
     private BigDecimal price;
+
     private BillingCycle billingCycle;
+
     private Integer maxProperties;
+
     private Integer maxTenants;
+
+    private Integer maxUnits;
+
     private Integer maxUsers;
+
     private Boolean active;
 
     public SubscriptionPlanResponseDTO() {
@@ -25,6 +34,7 @@ public class SubscriptionPlanResponseDTO {
             BillingCycle billingCycle,
             Integer maxProperties,
             Integer maxTenants,
+            Integer maxUnits,
             Integer maxUsers,
             Boolean active) {
 
@@ -34,6 +44,7 @@ public class SubscriptionPlanResponseDTO {
         this.billingCycle = billingCycle;
         this.maxProperties = maxProperties;
         this.maxTenants = maxTenants;
+        this.maxUnits = maxUnits;
         this.maxUsers = maxUsers;
         this.active = active;
     }
@@ -84,6 +95,14 @@ public class SubscriptionPlanResponseDTO {
 
     public void setMaxTenants(Integer maxTenants) {
         this.maxTenants = maxTenants;
+    }
+
+    public Integer getMaxUnits() {
+        return maxUnits;
+    }
+
+    public void setMaxUnits(Integer maxUnits) {
+        this.maxUnits = maxUnits;
     }
 
     public Integer getMaxUsers() {

@@ -21,8 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 import com.RentFlow.constant.AppConstants;
 import com.RentFlow.dto.request.PropertyFilterRequestDTO;
 import com.RentFlow.dto.request.PropertyRequestDTO;
+import com.RentFlow.dto.response.PropertyDuplicateCheckResponseDTO;
 import com.RentFlow.dto.response.PropertyResponseDTO;
 import com.RentFlow.response.ApiResponse;
+import com.RentFlow.service.PropertyDuplicateCheckService;
 import com.RentFlow.service.PropertyService;
 
 @RestController
@@ -31,15 +33,62 @@ public class PropertyController {
 
     private final PropertyService propertyService;
 
+    private final PropertyDuplicateCheckService
+            propertyDuplicateCheckService;
+
     public PropertyController(
-            PropertyService propertyService) {
+            PropertyService propertyService,
+            PropertyDuplicateCheckService
+                    propertyDuplicateCheckService) {
 
         this.propertyService =
                 propertyService;
+
+        this.propertyDuplicateCheckService =
+                propertyDuplicateCheckService;
     }
 
     // =========================================================
-    // Create Property
+    // PROPERTY DUPLICATE DISCOVERY
+    //
+    // IMPORTANT:
+    //
+    // This endpoint does NOT create or modify anything.
+    //
+    // It searches globally for properties having the same
+    // normalized physical address identity.
+    //
+    // The result means:
+    //
+    // "Possible existing property"
+    //
+    // NOT:
+    //
+    // "This is definitely the same legal property."
+    // =========================================================
+
+    @PostMapping("/duplicate-check")
+    public ResponseEntity<
+            ApiResponse<PropertyDuplicateCheckResponseDTO>>
+            checkPropertyDuplicate(
+                    @Valid
+                    @RequestBody
+                    PropertyRequestDTO request) {
+
+        PropertyDuplicateCheckResponseDTO response =
+                propertyDuplicateCheckService
+                        .checkForPossibleDuplicate(
+                                request);
+
+        return ResponseEntity.ok(
+                new ApiResponse<>(
+                        true,
+                        AppConstants.SUCCESS,
+                        response));
+    }
+
+    // =========================================================
+    // CREATE PROPERTY
     // =========================================================
 
     @PostMapping
@@ -63,7 +112,7 @@ public class PropertyController {
     }
 
     // =========================================================
-    // Get My Properties - PAGINATION
+    // GET MY PROPERTIES - PAGINATION
     // =========================================================
 
     @GetMapping
@@ -89,8 +138,41 @@ public class PropertyController {
                         AppConstants.SUCCESS,
                         response));
     }
+
     // =========================================================
-    // Get Property By ID
+    // SEARCH + FILTER + PAGINATION + SORTING
+    // =========================================================
+
+    @GetMapping("/filter")
+    public ResponseEntity<
+            ApiResponse<Page<PropertyResponseDTO>>>
+            filterProperties(
+
+            @ModelAttribute
+            PropertyFilterRequestDTO request,
+
+            @PageableDefault(
+                    page = 0,
+                    size = 10,
+                    sort = "id",
+                    direction = Sort.Direction.DESC
+            )
+            Pageable pageable) {
+
+        Page<PropertyResponseDTO> response =
+                propertyService.filterProperties(
+                        request,
+                        pageable);
+
+        return ResponseEntity.ok(
+                new ApiResponse<>(
+                        true,
+                        AppConstants.SUCCESS,
+                        response));
+    }
+
+    // =========================================================
+    // GET PROPERTY BY ID
     // =========================================================
 
     @GetMapping("/{id}")
@@ -110,7 +192,7 @@ public class PropertyController {
     }
 
     // =========================================================
-    // Update Property
+    // UPDATE PROPERTY
     // =========================================================
 
     @PutMapping("/{id}")
@@ -136,7 +218,7 @@ public class PropertyController {
     }
 
     // =========================================================
-    // Delete Property
+    // DELETE PROPERTY
     // =========================================================
 
     @DeleteMapping("/{id}")
@@ -153,36 +235,4 @@ public class PropertyController {
                         AppConstants.DELETED,
                         null));
     }
-    
- // =========================================================
- // Search + Filter + Pagination + Sorting
- // =========================================================
-
- @GetMapping("/filter")
- public ResponseEntity<
-         ApiResponse<Page<PropertyResponseDTO>>>
-         filterProperties(
-
-         @ModelAttribute
-         PropertyFilterRequestDTO request,
-
-         @PageableDefault(
-                 page = 0,
-                 size = 10,
-                 sort = "id",
-                 direction = Sort.Direction.DESC
-         )
-         Pageable pageable) {
-
-     Page<PropertyResponseDTO> response =
-             propertyService.filterProperties(
-                     request,
-                     pageable);
-
-     return ResponseEntity.ok(
-             new ApiResponse<>(
-                     true,
-                     AppConstants.SUCCESS,
-                     response));
- }
 }

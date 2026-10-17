@@ -13,6 +13,13 @@ import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
+/**
+ * Common persistence fields shared by RentFlow business entities.
+ *
+ * This class is deliberately limited to technical persistence metadata.
+ * Business ownership, organization scope and actor/audit information belong
+ * to the respective domain models and AuditLog design.
+ */
 @MappedSuperclass
 @EntityListeners(AuditingEntityListener.class)
 public abstract class BaseEntity {
@@ -26,6 +33,7 @@ public abstract class BaseEntity {
     private LocalDateTime createdAt;
 
     @LastModifiedDate
+    @Column(nullable = false)
     private LocalDateTime updatedAt;
 
     public Long getId() {
@@ -39,5 +47,4 @@ public abstract class BaseEntity {
     public LocalDateTime getUpdatedAt() {
         return updatedAt;
     }
-
 }
