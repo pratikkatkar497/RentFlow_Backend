@@ -581,115 +581,200 @@ public class TenantServiceImpl implements TenantService {
 
 	@Override
 	@Transactional
-	public TenantResponseDTO updateTenant(Long tenantId, UpdateTenantRequestDTO request) {
+	public TenantResponseDTO updateTenant(
+	        Long tenantId,
+	        UpdateTenantRequestDTO request) {
 
-		User currentUser = getCurrentUser();
+	    User currentUser = getCurrentUser();
 
-		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
-				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+	    Tenant tenant = tenantRepository
+	            .findByIdAndPropertyOwner(tenantId, currentUser)
+	            .orElseThrow(() ->
+	                    new ResourceNotFoundException("Tenant not found"));
 
-		// -----------------------------------------------------
-		// Email Validation
-		// -----------------------------------------------------
+	    // -----------------------------------------------------
+	    // Validate email uniqueness
+	    // -----------------------------------------------------
 
-		String oldEmail = tenant.getEmail();
+	    String oldEmail = tenant.getEmail();
+	    String newEmail = request.getEmail();
 
-		String newEmail = request.getEmail();
+	    if (!oldEmail.equalsIgnoreCase(newEmail)) {
 
-		if (!oldEmail.equalsIgnoreCase(newEmail)) {
+	        if (tenantRepository.existsByEmail(newEmail)) {
+	            throw new DuplicateResourceException(
+	                    "Email already exists");
+	        }
 
-			if (tenantRepository.existsByEmail(newEmail)) {
+	        User existingUser = userRepository
+	                .findByEmail(newEmail)
+	                .orElse(null);
 
-				throw new DuplicateResourceException("Email already exists");
-			}
+	        if (existingUser != null
+	                && (tenant.getUser() == null
+	                || !existingUser.getId().equals(
+	                        tenant.getUser().getId()))) {
 
-			User existingUser = userRepository.findByEmail(newEmail).orElse(null);
+	            throw new DuplicateResourceException(
+	                    "User email already exists");
+	        }
+	    }
 
-			if (existingUser != null
-					&& (tenant.getUser() == null || !existingUser.getId().equals(tenant.getUser().getId()))) {
+	    // -----------------------------------------------------
+	    // Validate phone uniqueness
+	    // -----------------------------------------------------
 
-				throw new DuplicateResourceException("User email already exists");
-			}
-		}
+	    String oldPhone = tenant.getPhone();
+	    String newPhone = request.getPhone();
 
-		// -----------------------------------------------------
-		// Phone Validation
-		// -----------------------------------------------------
+	    if (!oldPhone.equals(newPhone)) {
 
-		String oldPhone = tenant.getPhone();
+	        if (tenantRepository.existsByPhone(newPhone)) {
+	            throw new DuplicateResourceException(
+	                    "Phone number already exists");
+	        }
 
-		String newPhone = request.getPhone();
+	        User existingUser = userRepository
+	                .findByPhone(newPhone)
+	                .orElse(null);
 
-		if (!oldPhone.equals(newPhone)) {
+	        if (existingUser != null
+	                && (tenant.getUser() == null
+	                || !existingUser.getId().equals(
+	                        tenant.getUser().getId()))) {
 
-			if (tenantRepository.existsByPhone(newPhone)) {
+	            throw new DuplicateResourceException(
+	                    "User phone number already exists");
+	        }
+	    }
 
-				throw new DuplicateResourceException("Phone number already exists");
-			}
+	    // -----------------------------------------------------
+	    // Lock and validate the requested unit
+	    // -----------------------------------------------------
 
-			User existingUser = userRepository.findByPhone(newPhone).orElse(null);
+	    if (request.getUnitId() == null) {
+	        throw new BadRequestException("Unit is required");
+	    }
 
-			if (existingUser != null
-					&& (tenant.getUser() == null || !existingUser.getId().equals(tenant.getUser().getId()))) {
+	    Unit currentUnit = tenant.getUnit();
 
-				throw new DuplicateResourceException("User phone number already exists");
-			}
-		}
+	    boolean changingUnit = currentUnit == null
+	            || !currentUnit.getId().equals(request.getUnitId());
 
-		// -----------------------------------------------------
-		// Update Tenant Profile
-		// -----------------------------------------------------
+	    Unit targetUnit = unitRepository
+	            .findByIdForUpdate(request.getUnitId())
+	            .orElseThrow(() ->
+	                    new ResourceNotFoundException("Unit not found"));
 
-		tenant.setFirstName(request.getFirstName());
+	    Property targetProperty = targetUnit.getProperty();
 
-		tenant.setLastName(request.getLastName());
+	    if (targetProperty == null) {
+	        throw new ResourceNotFoundException(
+	                "Property not found for selected unit");
+	    }
 
-		tenant.setEmail(newEmail);
+	    // -----------------------------------------------------
+	    // Verify that the current user actively owns/manages
+	    // the requested unit.
+	    // -----------------------------------------------------
 
-		tenant.setPhone(newPhone);
+	    UnitOwnership ownership = unitOwnershipRepository
+	            .findByUnitAndUserAndStatus(
+	                    targetUnit,
+	                    currentUser,
+	                    UnitOwnershipStatus.ACTIVE)
+	            .orElseThrow(() ->
+	                    new ResourceNotFoundException("Unit not found"));
 
-		tenant.setGender(request.getGender());
+	    if (currentUser.getOrganization() == null
+	            || ownership.getOrganization() == null
+	            || !currentUser.getOrganization().getId().equals(
+	                    ownership.getOrganization().getId())) {
 
-		tenant.setOccupation(request.getOccupation());
+	        throw new ResourceNotFoundException("Unit not found");
+	    }
 
-		tenant.setCompanyName(request.getCompanyName());
+	    // -----------------------------------------------------
+	    // Prevent unsafe reassignment
+	    // -----------------------------------------------------
 
-		tenant.setAadhaarNumber(request.getAadhaarNumber());
+	    if (changingUnit) {
 
-		tenant.setPermanentAddress(request.getPermanentAddress());
+	        // A tenant must not be moved away from a unit while
+	        // they have an active lease. Handle the lease lifecycle
+	        // first, then retry the reassignment.
+	        Lease activeLease = leaseRepository
+	                .findByTenantAndStatus(
+	                        tenant,
+	                        LeaseStatus.ACTIVE)
+	                .orElse(null);
 
-		tenant.setEmergencyContact(request.getEmergencyContact());
+	        if (activeLease != null) {
+	            throw new BadRequestException(
+	                    "Tenant has an active lease. "
+	                    + "Terminate the lease before changing the unit.");
+	        }
 
-		tenant.setMoveInDate(request.getMoveInDate());
+	        if (targetUnit.getStatus() != UnitStatus.AVAILABLE) {
+	            throw new BadRequestException(
+	                    "The selected unit is not available");
+	        }
 
-		// -----------------------------------------------------
-		// Update Linked User
-		// -----------------------------------------------------
+	        boolean activeTenantExists =
+	                tenantRepository.existsByUnitAndStatus(
+	                        targetUnit,
+	                        TenantStatus.ACTIVE);
 
-		User tenantUser = tenant.getUser();
+	        if (activeTenantExists) {
+	            throw new BadRequestException(
+	                    "The selected unit already has an active tenant");
+	        }
 
-		if (tenantUser != null) {
+	        // The target unit is now validated and locked.
+	        // Keep the legacy property relationship in sync.
+	        tenant.setUnit(targetUnit);
+	        tenant.setProperty(targetProperty);
+	    }
 
-			tenantUser.setFirstName(request.getFirstName());
+	    // -----------------------------------------------------
+	    // Update tenant profile
+	    // -----------------------------------------------------
 
-			tenantUser.setLastName(request.getLastName());
+	    tenant.setFirstName(request.getFirstName());
+	    tenant.setLastName(request.getLastName());
+	    tenant.setEmail(newEmail);
+	    tenant.setPhone(newPhone);
+	    tenant.setGender(request.getGender());
+	    tenant.setOccupation(request.getOccupation());
+	    tenant.setCompanyName(request.getCompanyName());
+	    tenant.setAadhaarNumber(request.getAadhaarNumber());
+	    tenant.setPermanentAddress(request.getPermanentAddress());
+	    tenant.setEmergencyContact(request.getEmergencyContact());
+	    tenant.setMoveInDate(request.getMoveInDate());
 
-			tenantUser.setEmail(newEmail);
+	    // -----------------------------------------------------
+	    // Update linked login account
+	    // -----------------------------------------------------
 
-			tenantUser.setPhone(newPhone);
+	    User tenantUser = tenant.getUser();
 
-			userRepository.save(tenantUser);
-		}
+	    if (tenantUser != null) {
+	        tenantUser.setFirstName(request.getFirstName());
+	        tenantUser.setLastName(request.getLastName());
+	        tenantUser.setEmail(newEmail);
+	        tenantUser.setPhone(newPhone);
 
-		// -----------------------------------------------------
-		// Save Tenant
-		// -----------------------------------------------------
+	        userRepository.save(tenantUser);
+	    }
 
-		Tenant updated = tenantRepository.save(tenant);
+	    // -----------------------------------------------------
+	    // Save tenant
+	    // -----------------------------------------------------
 
-		return convertToResponse(updated);
+	    Tenant updatedTenant = tenantRepository.save(tenant);
+
+	    return convertToResponse(updatedTenant);
 	}
-
 	// =========================================================
 	// Get My Profile
 	// =========================================================

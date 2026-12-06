@@ -90,10 +90,7 @@ public class Subscription extends BaseEntity {
     /*
      * Subscription end date.
      */
-    @Column(
-        name = "end_date",
-        nullable = false
-    )
+    @Column(name = "end_date", nullable = true)
     private LocalDateTime endDate;
 
     /*

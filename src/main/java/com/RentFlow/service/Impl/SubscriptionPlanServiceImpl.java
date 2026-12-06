@@ -1,6 +1,8 @@
+
 package com.RentFlow.service.Impl;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
@@ -11,7 +13,9 @@ import com.RentFlow.dto.response.SubscriptionPlanResponseDTO;
 import com.RentFlow.entity.SubscriptionPlan;
 import com.RentFlow.exception.BadRequestException;
 import com.RentFlow.exception.ResourceNotFoundException;
+import com.RentFlow.repository.PaymentOrderRepository;
 import com.RentFlow.repository.SubscriptionPlanRepository;
+import com.RentFlow.repository.SubscriptionRepository;
 import com.RentFlow.service.SubscriptionPlanService;
 
 @Service
@@ -19,47 +23,46 @@ import com.RentFlow.service.SubscriptionPlanService;
 public class SubscriptionPlanServiceImpl
         implements SubscriptionPlanService {
 
-    private final SubscriptionPlanRepository
-            subscriptionPlanRepository;
+    private final SubscriptionPlanRepository subscriptionPlanRepository;
+    private final SubscriptionRepository subscriptionRepository;
+    private final PaymentOrderRepository paymentOrderRepository;
 
     public SubscriptionPlanServiceImpl(
-            SubscriptionPlanRepository subscriptionPlanRepository) {
+            SubscriptionPlanRepository subscriptionPlanRepository,
+            SubscriptionRepository subscriptionRepository,
+            PaymentOrderRepository paymentOrderRepository) {
 
-        this.subscriptionPlanRepository =
-                subscriptionPlanRepository;
+        this.subscriptionPlanRepository = subscriptionPlanRepository;
+        this.subscriptionRepository = subscriptionRepository;
+        this.paymentOrderRepository = paymentOrderRepository;
     }
 
     @Override
     public SubscriptionPlanResponseDTO createPlan(
             SubscriptionPlanRequestDTO request) {
 
-        if (subscriptionPlanRepository
-                .existsByName(request.getName())) {
+        String name = request.getName() == null
+                ? ""
+                : request.getName().trim();
 
+        if (name.isEmpty()) {
             throw new BadRequestException(
-                    "Subscription plan already exists");
+                    "Subscription plan name is required.");
         }
 
-        SubscriptionPlan plan =
-                new SubscriptionPlan();
+        if (subscriptionPlanRepository.existsByName(name)) {
+            throw new BadRequestException(
+                    "Subscription plan already exists.");
+        }
 
-        plan.setName(request.getName());
+        SubscriptionPlan plan = new SubscriptionPlan();
+        plan.setName(name);
         plan.setPrice(request.getPrice());
-        plan.setBillingCycle(
-                request.getBillingCycle());
-
-        plan.setMaxProperties(
-                request.getMaxProperties());
-
-        plan.setMaxTenants(
-                request.getMaxTenants());
-
-        plan.setMaxUnits(
-                request.getMaxUnits());
-
-        plan.setMaxUsers(
-                request.getMaxUsers());
-
+        plan.setBillingCycle(request.getBillingCycle());
+        plan.setMaxProperties(request.getMaxProperties());
+        plan.setMaxTenants(request.getMaxTenants());
+        plan.setMaxUnits(request.getMaxUnits());
+        plan.setMaxUsers(request.getMaxUsers());
         plan.setActive(true);
 
         SubscriptionPlan savedPlan =
@@ -70,27 +73,16 @@ public class SubscriptionPlanServiceImpl
 
     @Override
     @Transactional(readOnly = true)
-    public SubscriptionPlanResponseDTO getPlanById(
-            Long id) {
+    public SubscriptionPlanResponseDTO getPlanById(Long id) {
 
-        SubscriptionPlan plan =
-                subscriptionPlanRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Subscription plan not found with id: "
-                                                + id));
-
-        return mapToResponse(plan);
+        return mapToResponse(findPlanOrThrow(id));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<SubscriptionPlanResponseDTO>
-            getAllActivePlans() {
+    public List<SubscriptionPlanResponseDTO> getAllActivePlans() {
 
-        return subscriptionPlanRepository
-                .findByActiveTrue()
+        return subscriptionPlanRepository.findByActiveTrue()
                 .stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -98,11 +90,9 @@ public class SubscriptionPlanServiceImpl
 
     @Override
     @Transactional(readOnly = true)
-    public List<SubscriptionPlanResponseDTO>
-            getAllPlans() {
+    public List<SubscriptionPlanResponseDTO> getAllPlans() {
 
-        return subscriptionPlanRepository
-                .findAll()
+        return subscriptionPlanRepository.findAll()
                 .stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -113,59 +103,119 @@ public class SubscriptionPlanServiceImpl
             Long id,
             SubscriptionPlanRequestDTO request) {
 
-        SubscriptionPlan plan =
-                subscriptionPlanRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Subscription plan not found with id: "
-                                                + id));
+        SubscriptionPlan plan = findPlanOrThrow(id);
 
-        if (!plan.getName().equals(request.getName())
-                && subscriptionPlanRepository
-                        .existsByName(request.getName())) {
-
+        if (isFreePlan(plan)) {
             throw new BadRequestException(
-                    "Subscription plan name already exists");
+                    "The FREE plan's name, price, billing cycle, and limits "
+                            + "cannot be changed.");
         }
 
-        plan.setName(request.getName());
+        String requestedName = request.getName() == null
+                ? ""
+                : request.getName().trim();
+
+        if (requestedName.isEmpty()) {
+            throw new BadRequestException(
+                    "Subscription plan name is required.");
+        }
+
+        if (!Objects.equals(plan.getName(), requestedName)
+                && subscriptionPlanRepository.existsByName(requestedName)) {
+            throw new BadRequestException(
+                    "Subscription plan name already exists.");
+        }
+
+        plan.setName(requestedName);
         plan.setPrice(request.getPrice());
-        plan.setBillingCycle(
-                request.getBillingCycle());
+        plan.setBillingCycle(request.getBillingCycle());
+        plan.setMaxProperties(request.getMaxProperties());
+        plan.setMaxTenants(request.getMaxTenants());
+        plan.setMaxUnits(request.getMaxUnits());
+        plan.setMaxUsers(request.getMaxUsers());
 
-        plan.setMaxProperties(
-                request.getMaxProperties());
-
-        plan.setMaxTenants(
-                request.getMaxTenants());
-
-        plan.setMaxUnits(
-                request.getMaxUnits());
-
-        plan.setMaxUsers(
-                request.getMaxUsers());
-
-        SubscriptionPlan updatedPlan =
-                subscriptionPlanRepository.save(plan);
-
-        return mapToResponse(updatedPlan);
+        return mapToResponse(subscriptionPlanRepository.save(plan));
     }
 
     @Override
     public void deactivatePlan(Long id) {
 
-        SubscriptionPlan plan =
-                subscriptionPlanRepository
-                        .findById(id)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Subscription plan not found with id: "
-                                                + id));
+        SubscriptionPlan plan = findPlanOrThrow(id);
+
+        if (isFreePlan(plan)) {
+            throw new BadRequestException(
+                    "The FREE plan cannot be deactivated.");
+        }
+
+        if (Boolean.FALSE.equals(plan.getActive())) {
+            throw new BadRequestException(
+                    "Subscription plan is already inactive.");
+        }
 
         plan.setActive(false);
-
         subscriptionPlanRepository.save(plan);
+    }
+
+
+@Override
+@Transactional
+public void reactivatePlan(Long id) {
+    SubscriptionPlan plan = findPlanOrThrow(id);
+
+    if (isFreePlan(plan)) {
+        throw new BadRequestException(
+                "The FREE plan cannot be reactivated.");
+    }
+
+    if (Boolean.TRUE.equals(plan.getActive())) {
+        throw new BadRequestException(
+                "Subscription plan is already active.");
+    }
+
+    plan.setActive(true);
+    subscriptionPlanRepository.save(plan);
+}
+
+@Override
+@Transactional
+public void deletePlan(Long id) {
+    SubscriptionPlan plan = findPlanOrThrow(id);
+
+    if (isFreePlan(plan)) {
+        throw new BadRequestException(
+                "The FREE plan cannot be deleted.");
+    }
+
+    if (Boolean.TRUE.equals(plan.getActive())) {
+        throw new BadRequestException(
+                "Deactivate the plan before deleting it.");
+    }
+
+    if (subscriptionRepository.existsByPlan_Id(id)) {
+        throw new BadRequestException(
+                "Cannot delete a plan that has subscriptions.");
+    }
+
+    if (paymentOrderRepository.existsByPlan_Id(id)) {
+        throw new BadRequestException(
+                "Cannot delete a plan referenced by payment orders.");
+    }
+
+    subscriptionPlanRepository.delete(plan);
+}
+
+
+    private SubscriptionPlan findPlanOrThrow(Long id) {
+
+        return subscriptionPlanRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Subscription plan not found with id: " + id));
+    }
+
+    private boolean isFreePlan(SubscriptionPlan plan) {
+
+        return plan.getName() != null
+                && "FREE".equalsIgnoreCase(plan.getName().trim());
     }
 
     private SubscriptionPlanResponseDTO mapToResponse(

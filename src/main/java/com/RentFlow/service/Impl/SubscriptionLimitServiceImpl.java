@@ -5,7 +5,8 @@ import java.util.Arrays;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
+import com.RentFlow.enums.UnitOwnershipStatus;
+import com.RentFlow.repository.UnitOwnershipRepository;
 import com.RentFlow.entity.Subscription;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.enums.SubscriptionStatus;
@@ -20,236 +21,148 @@ import com.RentFlow.service.SubscriptionLimitService;
 
 @Service
 @Transactional
-public class SubscriptionLimitServiceImpl
-        implements SubscriptionLimitService {
+public class SubscriptionLimitServiceImpl implements SubscriptionLimitService {
 
-    private final SubscriptionRepository
-            subscriptionRepository;
+	private final SubscriptionRepository subscriptionRepository;
 
-    private final PropertyRepository
-            propertyRepository;
+	private final PropertyRepository propertyRepository;
 
-    private final TenantRepository
-            tenantRepository;
+	private final TenantRepository tenantRepository;
 
-    private final UnitRepository
-            unitRepository;
+	private final UnitOwnershipRepository unitOwnershipRepository;
 
-    private final UserRepository
-            userRepository;
+	private final UserRepository userRepository;
 
-    public SubscriptionLimitServiceImpl(
-            SubscriptionRepository subscriptionRepository,
-            PropertyRepository propertyRepository,
-            TenantRepository tenantRepository,
-            UnitRepository unitRepository,
-            UserRepository userRepository) {
+	public SubscriptionLimitServiceImpl(SubscriptionRepository subscriptionRepository,
+			PropertyRepository propertyRepository, TenantRepository tenantRepository,
+			UnitOwnershipRepository unitOwnershipRepository, UserRepository userRepository) {
 
-        this.subscriptionRepository =
-                subscriptionRepository;
+		this.subscriptionRepository = subscriptionRepository;
 
-        this.propertyRepository =
-                propertyRepository;
+		this.propertyRepository = propertyRepository;
 
-        this.tenantRepository =
-                tenantRepository;
+		this.tenantRepository = tenantRepository;
 
-        this.unitRepository =
-                unitRepository;
+		this.unitOwnershipRepository = unitOwnershipRepository;
 
-        this.userRepository =
-                userRepository;
-    }
+		this.userRepository = userRepository;
+	}
 
-    @Override
-    public void checkPropertyLimit(
-            Long organizationId) {
+	@Override
+	public void checkPropertyLimit(Long organizationId) {
 
-        Subscription subscription =
-                getActiveSubscription(
-                        organizationId);
+		Subscription subscription = getActiveSubscription(organizationId);
 
-        long currentCount =
-                propertyRepository
-                        .countByOwnerOrganizationId(
-                                organizationId);
+		long currentCount = propertyRepository.countByOrganizationId(organizationId);
 
-        Integer maxProperties =
-                subscription
-                        .getPlan()
-                        .getMaxProperties();
+		Integer maxProperties = subscription.getPlan().getMaxProperties();
 
-        validateConfiguredLimit(
-                maxProperties,
-                "Property");
+		validateConfiguredLimit(maxProperties, "Property");
 
-        if (currentCount >= maxProperties) {
+		if (currentCount >= maxProperties) {
 
-            throw new SubscriptionLimitExceededException(
-                    "Property limit reached for your subscription plan");
-        }
-    }
+			throw new SubscriptionLimitExceededException("Property limit reached for your subscription plan");
+		}
+	}
 
-    @Override
-    public void checkUnitLimit(
-            Long organizationId) {
+	@Override
+	public void checkUnitLimit(Long organizationId) {
 
-        Subscription subscription =
-                getActiveSubscription(
-                        organizationId);
+		Subscription subscription = getActiveSubscription(organizationId);
 
-        long currentCount =
-                unitRepository
-                        .countByPropertyOwnerOrganizationId(
-                                organizationId);
+		long currentCount = unitOwnershipRepository.countDistinctUnitsByOrganizationIdAndStatus(organizationId,
+				UnitOwnershipStatus.ACTIVE);
 
-        Integer maxUnits =
-                subscription
-                        .getPlan()
-                        .getMaxUnits();
+		Integer maxUnits = subscription.getPlan().getMaxUnits();
 
-        validateConfiguredLimit(
-                maxUnits,
-                "Unit");
+		validateConfiguredLimit(maxUnits, "Unit");
 
-        if (currentCount >= maxUnits) {
+		if (currentCount >= maxUnits) {
 
-            throw new SubscriptionLimitExceededException(
-                    "Unit limit reached for your subscription plan");
-        }
-    }
+			throw new SubscriptionLimitExceededException("Unit limit reached for your subscription plan");
+		}
+	}
 
-    @Override
-    public void checkTenantLimit(
-            Long organizationId) {
+	@Override
+	public void checkTenantLimit(Long organizationId) {
 
-        Subscription subscription =
-                getActiveSubscription(
-                        organizationId);
+		Subscription subscription = getActiveSubscription(organizationId);
 
-        long currentCount =
-                tenantRepository
-                        .countByPropertyOwnerOrganizationId(
-                                organizationId);
+		long currentCount = tenantRepository.countByTenantUserOrganizationId(organizationId);
 
-        Integer maxTenants =
-                subscription
-                        .getPlan()
-                        .getMaxTenants();
+		Integer maxTenants = subscription.getPlan().getMaxTenants();
 
-        validateConfiguredLimit(
-                maxTenants,
-                "Tenant");
+		validateConfiguredLimit(maxTenants, "Tenant");
 
-        if (currentCount >= maxTenants) {
+		if (currentCount >= maxTenants) {
 
-            throw new SubscriptionLimitExceededException(
-                    "Tenant limit reached for your subscription plan");
-        }
-    }
+			throw new SubscriptionLimitExceededException("Tenant limit reached for your subscription plan");
+		}
+	}
 
-    @Override
-    public void checkUserLimit(
-            Long organizationId) {
+	@Override
+	public void checkUserLimit(Long organizationId) {
 
-        Subscription subscription =
-                getActiveSubscription(
-                        organizationId);
+		Subscription subscription = getActiveSubscription(organizationId);
 
-        /*
-         * Subscription user limit means
-         * organization staff users.
-         *
-         * TENANT accounts are controlled by
-         * maxTenants and therefore do not consume
-         * staff-user seats.
-         */
-        long currentCount =
-                userRepository
-                        .countStaffUsersByOrganizationId(
-                                organizationId,
-                                Arrays.asList(
-                                        RoleType.OWNER,
-                                        RoleType.MANAGER));
+		/*
+		 * Subscription user limit means organization staff users.
+		 *
+		 * TENANT accounts are controlled by maxTenants and therefore do not consume
+		 * staff-user seats.
+		 */
+		long currentCount = userRepository.countStaffUsersByOrganizationId(organizationId,
+				Arrays.asList(RoleType.OWNER, RoleType.MANAGER));
 
-        Integer maxUsers =
-                subscription
-                        .getPlan()
-                        .getMaxUsers();
+		Integer maxUsers = subscription.getPlan().getMaxUsers();
 
-        validateConfiguredLimit(
-                maxUsers,
-                "User");
+		validateConfiguredLimit(maxUsers, "User");
 
-        if (currentCount >= maxUsers) {
+		if (currentCount >= maxUsers) {
 
-            throw new SubscriptionLimitExceededException(
-                    "User limit reached for your subscription plan");
-        }
-    }
+			throw new SubscriptionLimitExceededException("User limit reached for your subscription plan");
+		}
+	}
 
-    @Override
-    public void checkSubscriptionActive(
-            Long organizationId) {
+	@Override
+	public void checkSubscriptionActive(Long organizationId) {
 
-        Subscription subscription =
-                subscriptionRepository
-                        .findByOrganizationId(
-                                organizationId)
-                        .orElseThrow(() ->
-                                new BadRequestException(
-                                        "No subscription found"));
+		Subscription subscription = subscriptionRepository.findByOrganizationId(organizationId)
+				.orElseThrow(() -> new BadRequestException("No subscription found"));
 
-        if (subscription.getStatus()
-                != SubscriptionStatus.ACTIVE) {
+		if (subscription.getStatus() != SubscriptionStatus.ACTIVE) {
 
-            throw new BadRequestException(
-                    "Your subscription is not active");
-        }
+			throw new BadRequestException("Your subscription is not active");
+		}
 
-        if (subscription.getEndDate() != null
-                && subscription.getEndDate()
-                        .isBefore(
-                                LocalDateTime.now())) {
+		if (subscription.getEndDate() != null &&
+		        !subscription.getEndDate().isAfter(LocalDateTime.now())) {
+		    throw new BadRequestException("Your subscription has expired");
+		}	if (subscription.getEndDate() != null && subscription.getEndDate().isBefore(LocalDateTime.now())) {
 
-            throw new BadRequestException(
-                    "Your subscription has expired");
-        }
-    }
+			throw new BadRequestException("Your subscription has expired");
+		}
+	}
 
-    private Subscription getActiveSubscription(
-            Long organizationId) {
+	private Subscription getActiveSubscription(Long organizationId) {
 
-        Subscription subscription =
-                subscriptionRepository
-                        .findByOrganizationIdAndStatus(
-                                organizationId,
-                                SubscriptionStatus.ACTIVE)
-                        .orElseThrow(() ->
-                                new BadRequestException(
-                                        "No active subscription found"));
+		Subscription subscription = subscriptionRepository
+				.findByOrganizationIdAndStatus(organizationId, SubscriptionStatus.ACTIVE)
+				.orElseThrow(() -> new BadRequestException("No active subscription found"));
 
-        if (subscription.getEndDate() != null
-                && subscription.getEndDate()
-                        .isBefore(
-                                LocalDateTime.now())) {
+		if (subscription.getEndDate() != null && subscription.getEndDate().isBefore(LocalDateTime.now())) {
 
-            throw new BadRequestException(
-                    "Your subscription has expired");
-        }
+			throw new BadRequestException("Your subscription has expired");
+		}
 
-        return subscription;
-    }
+		return subscription;
+	}
 
-    private void validateConfiguredLimit(
-            Integer limit,
-            String resourceName) {
+	private void validateConfiguredLimit(Integer limit, String resourceName) {
 
-        if (limit == null || limit < 1) {
+		if (limit == null || limit < 1) {
 
-            throw new BadRequestException(
-                    resourceName
-                            + " limit is not configured for your subscription plan");
-        }
-    }
+			throw new BadRequestException(resourceName + " limit is not configured for your subscription plan");
+		}
+	}
 }

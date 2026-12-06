@@ -8,6 +8,7 @@ import com.RentFlow.dto.response.OrganizationResponseDTO;
 public interface OrganizationService {
 
 	void assignOwner(Long organizationId, Long ownerId);
+	OrganizationResponseDTO getMyOrganization();
 	
     OrganizationResponseDTO createOrganization(
             OrganizationRequestDTO request

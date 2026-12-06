@@ -1,5 +1,6 @@
 package com.RentFlow.repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -28,6 +29,25 @@ public interface SubscriptionRepository
     Optional<Subscription>
             findByOrganizationId(
                     Long organizationId);
+    List<Subscription> findByCreatedAtBetween(
+            LocalDateTime start,
+            LocalDateTime end);
+    
+    List<Subscription> findByStatusAndEndDateLessThanEqual(
+            SubscriptionStatus status,
+            LocalDateTime endDate
+    );
+    List<Subscription> findByStatusAndEndDateBetween(
+            SubscriptionStatus status,
+            LocalDateTime startDate,
+            LocalDateTime endDate
+    );
+    
+
+boolean existsByPlanId(Long planId);
+
+boolean existsByPlan_Id(Long planId);
+
 
     List<Subscription>
             findAllByOrderByIdDesc();

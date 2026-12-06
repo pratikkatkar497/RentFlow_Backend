@@ -1,9 +1,11 @@
+
 package com.RentFlow.config;
 
 import java.time.LocalDateTime;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
@@ -25,13 +27,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @SuppressWarnings("deprecation")
 @Configuration
 @EnableWebSecurity
-public class SecurityConfig
-        extends WebSecurityConfigurerAdapter {
+public class SecurityConfig extends WebSecurityConfigurerAdapter {
 
     private final CustomUserDetailsService userDetailsService;
-
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
-
     private final ObjectMapper objectMapper;
 
     public SecurityConfig(
@@ -39,220 +38,236 @@ public class SecurityConfig
             JwtAuthenticationFilter jwtAuthenticationFilter,
             ObjectMapper objectMapper) {
 
-        this.userDetailsService =
-                userDetailsService;
-
-        this.jwtAuthenticationFilter =
-                jwtAuthenticationFilter;
-
-        this.objectMapper =
-                objectMapper;
+        this.userDetailsService = userDetailsService;
+        this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.objectMapper = objectMapper;
     }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-
         return new BCryptPasswordEncoder();
     }
 
     @Override
-    protected void configure(
-            AuthenticationManagerBuilder auth)
+    protected void configure(AuthenticationManagerBuilder auth)
             throws Exception {
 
-        auth
-                .userDetailsService(
-                        userDetailsService)
-                .passwordEncoder(
-                        passwordEncoder());
+        auth.userDetailsService(userDetailsService)
+                .passwordEncoder(passwordEncoder());
     }
 
     @Override
-    protected void configure(
-            HttpSecurity http)
-            throws Exception {
+    protected void configure(HttpSecurity http) throws Exception {
 
         http
-                .cors()
-                .and()
-                .csrf()
-                .disable()
+            .cors()
+            .and()
+            .csrf()
+            .disable()
 
-                .sessionManagement()
-                .sessionCreationPolicy(
-                        SessionCreationPolicy.STATELESS)
+            .sessionManagement()
+            .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
 
-                .and()
+            .and()
 
-                .exceptionHandling()
-                .authenticationEntryPoint(
-                        authenticationEntryPoint())
-                .accessDeniedHandler(
-                        accessDeniedHandler())
+            .exceptionHandling()
+            .authenticationEntryPoint(authenticationEntryPoint())
+            .accessDeniedHandler(accessDeniedHandler())
 
-                .and()
+            .and()
 
-                .authorizeRequests()
+            .authorizeRequests()
 
-                // =============================================
-                // PUBLIC AUTHENTICATION
-                // =============================================
+            // -------------------------------------------------
+            // Public authentication endpoints
+            // -------------------------------------------------
+            .antMatchers(
+                    "/api/auth/login",
+                    "/api/auth/register")
+            .permitAll()
 
-                .antMatchers(
-                        "/api/auth/login",
-                        "/api/auth/register")
-                .permitAll()
+            // -------------------------------------------------
+            // Authenticated profile endpoints
+            // -------------------------------------------------
+            .antMatchers(
+                    "/api/auth/change-password",
+                    "/api/profile/**")
+            .authenticated()
 
-                // =============================================
-                // AUTHENTICATED USER
-                // =============================================
+            // -------------------------------------------------
+            // Property access requests
+            // Specific rules must precede general rules.
+            // -------------------------------------------------
 
-                .antMatchers(
-                        "/api/auth/change-password",
-                        "/api/profile/**")
-                .authenticated()
+            // Super Admin: view all incoming pending requests
+            .antMatchers(
+                    HttpMethod.GET,
+                    "/api/property-access-requests/incoming")
+            .hasRole("SUPER_ADMIN")
 
-                // =============================================
-                // SUPER ADMIN
-                // =============================================
+            // Owner: view their organization's outgoing requests
+            .antMatchers(
+                    HttpMethod.GET,
+                    "/api/property-access-requests/outgoing")
+            .hasRole("OWNER")
 
-                .antMatchers("/api/admin/**")
-                .hasRole("SUPER_ADMIN")
-                
-                // Unit-claim review is a platform-level operation.
-                .antMatchers("/api/unit-claims/admin/**")
-                .hasRole("SUPER_ADMIN")
+            // Super Admin: view pending requests for a property
+            .antMatchers(
+                    HttpMethod.GET,
+                    "/api/property-access-requests/properties/*/pending")
+            .hasRole("SUPER_ADMIN")
 
-                // =============================================
-                // ORGANIZATION USER MANAGEMENT
-                // =============================================
+            // Owner: request access to a property
+            .antMatchers(
+                    HttpMethod.POST,
+                    "/api/property-access-requests/properties/*")
+            .hasRole("OWNER")
 
-                .antMatchers(
-                        "/api/organization/users/**")
-                .hasRole("OWNER")
+            // Super Admin: approve a request
+            .antMatchers(
+                    HttpMethod.POST,
+                    "/api/property-access-requests/*/approve")
+            .hasRole("SUPER_ADMIN")
 
-                // =============================================
-                // DASHBOARD
-                // =============================================
+            // Super Admin: reject a request
+            .antMatchers(
+                    HttpMethod.POST,
+                    "/api/property-access-requests/*/reject")
+            .hasRole("SUPER_ADMIN")
 
-                .antMatchers(
-                        "/api/dashboard/owner")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER")
+            // Owner: cancel a request
+            .antMatchers(
+                    HttpMethod.DELETE,
+                    "/api/property-access-requests/*")
+            .hasRole("OWNER")
 
-                .antMatchers(
-                        "/api/dashboard/tenant")
-                .hasRole("TENANT")
+            // -------------------------------------------------
+            // Admin endpoints
+            // -------------------------------------------------
+            .antMatchers(
+                    "/api/admin/dashboard",
+                    "/api/admin/reports")
+            .hasAnyRole("SUPER_ADMIN", "ADMIN")
 
-                // =============================================
-                // PROPERTY
-                // =============================================
+            .antMatchers("/api/admin/**")
+            .hasRole("SUPER_ADMIN")
 
-                .antMatchers(
-                        "/api/properties/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER")
+            .antMatchers("/api/unit-claims/admin/**")
+            .hasRole("SUPER_ADMIN")
 
-                // =============================================
-                // TENANT
-                // =============================================
+            // -------------------------------------------------
+            // Owner reports
+            // -------------------------------------------------
+            .antMatchers(
+                    "/api/owner/reports",
+                    "/api/owner/reports/**")
+            .hasRole("OWNER")
 
-                .antMatchers(
-                        "/api/tenants/me/**")
-                .hasRole("TENANT")
+            // -------------------------------------------------
+            // Organization user management
+            // -------------------------------------------------
+            .antMatchers("/api/organization/users/**")
+            .hasRole("OWNER")
 
-                .antMatchers(
-                        "/api/tenants/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER")
+            // -------------------------------------------------
+            // Owner subscription management
+            // -------------------------------------------------
+            .antMatchers("/api/organization/subscription/**")
+            .hasRole("OWNER")
 
-                // =============================================
-                // LEASE
-                // =============================================
+            // Active subscription plans
+            .antMatchers("/api/subscription-plans/active")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                .antMatchers(
-                        "/api/leases/my/**")
-                .hasRole("TENANT")
+            // Organization details
+            .antMatchers("/api/organization/me")
+            .hasRole("OWNER")
 
-                .antMatchers(
-                        "/api/leases/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER")
+            // -------------------------------------------------
+            // Dashboards
+            // -------------------------------------------------
+            .antMatchers("/api/dashboard/owner")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                // =============================================
-                // PAYMENT
-                // =============================================
+            .antMatchers("/api/dashboard/tenant")
+            .hasRole("TENANT")
 
-                .antMatchers(
-                        "/api/payments/my/**")
-                .hasRole("TENANT")
+            // -------------------------------------------------
+            // Properties
+            // -------------------------------------------------
+            .antMatchers("/api/properties/**")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                .antMatchers(
-                        "/api/payments/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER")
+            // -------------------------------------------------
+            // Tenant access
+            // -------------------------------------------------
+            .antMatchers("/api/tenants/me/**")
+            .hasRole("TENANT")
 
-                // =============================================
-                // MAINTENANCE
-                // =============================================
+            .antMatchers("/api/tenants/**")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                .antMatchers(
-                        "/api/maintenance/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER",
-                        "TENANT")
+            // -------------------------------------------------
+            // Lease access
+            // -------------------------------------------------
+            .antMatchers("/api/leases/my/**")
+            .hasRole("TENANT")
 
-                // =============================================
-                // NOTIFICATIONS
-                // =============================================
+            .antMatchers("/api/leases/**")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                .antMatchers(
-                        "/api/notifications/**")
-                .hasAnyRole(
-                        "OWNER",
-                        "MANAGER",
-                        "TENANT")
+            // -------------------------------------------------
+            // Payment access
+            // -------------------------------------------------
+            .antMatchers("/api/payments/my/**")
+            .hasRole("TENANT")
 
-                // =============================================
-                // EVERYTHING ELSE
-                // =============================================
+            .antMatchers("/api/payments/**")
+            .hasAnyRole("OWNER", "MANAGER")
 
-                .anyRequest()
-                .authenticated()
+            // -------------------------------------------------
+            // Maintenance
+            // -------------------------------------------------
+            .antMatchers("/api/maintenance/**")
+            .hasAnyRole("OWNER", "MANAGER", "TENANT")
 
-                .and()
+            // -------------------------------------------------
+            // Notifications
+            // NotificationServiceImpl must enforce record ownership.
+            // -------------------------------------------------
+            .antMatchers("/api/notifications/**")
+            .hasAnyRole(
+                    "OWNER",
+                    "MANAGER",
+                    "TENANT",
+                    "SUPER_ADMIN")
 
-                .addFilterBefore(
-                        jwtAuthenticationFilter,
-                        UsernamePasswordAuthenticationFilter.class);
+            // -------------------------------------------------
+            // All remaining routes require authentication
+            // -------------------------------------------------
+            .anyRequest()
+            .authenticated()
+
+            .and()
+
+            .addFilterBefore(
+                    jwtAuthenticationFilter,
+                    UsernamePasswordAuthenticationFilter.class);
     }
 
-    // =========================================================
-    // 401 - AUTHENTICATION REQUIRED
-    // =========================================================
-
     @Bean
-    public AuthenticationEntryPoint
-            authenticationEntryPoint() {
+    public AuthenticationEntryPoint authenticationEntryPoint() {
 
         return (request, response, authException) -> {
 
-            ErrorResponse error =
-                    new ErrorResponse(
-                            false,
-                            "Authentication required",
-                            401,
-                            LocalDateTime.now());
+            ErrorResponse error = new ErrorResponse(
+                    false,
+                    "Authentication required",
+                    401,
+                    LocalDateTime.now());
 
             response.setStatus(401);
-            response.setContentType(
-                    MediaType.APPLICATION_JSON_VALUE);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
             objectMapper.writeValue(
                     response.getWriter(),
@@ -260,26 +275,19 @@ public class SecurityConfig
         };
     }
 
-    // =========================================================
-    // 403 - ACCESS DENIED
-    // =========================================================
-
     @Bean
-    public AccessDeniedHandler
-            accessDeniedHandler() {
+    public AccessDeniedHandler accessDeniedHandler() {
 
         return (request, response, accessDeniedException) -> {
 
-            ErrorResponse error =
-                    new ErrorResponse(
-                            false,
-                            "Access denied",
-                            403,
-                            LocalDateTime.now());
+            ErrorResponse error = new ErrorResponse(
+                    false,
+                    "Access denied",
+                    403,
+                    LocalDateTime.now());
 
             response.setStatus(403);
-            response.setContentType(
-                    MediaType.APPLICATION_JSON_VALUE);
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
             objectMapper.writeValue(
                     response.getWriter(),
@@ -287,14 +295,9 @@ public class SecurityConfig
         };
     }
 
-    // =========================================================
-    // AUTHENTICATION MANAGER
-    // =========================================================
-
     @Bean
     @Override
-    public AuthenticationManager
-            authenticationManagerBean()
+    public AuthenticationManager authenticationManagerBean()
             throws Exception {
 
         return super.authenticationManagerBean();

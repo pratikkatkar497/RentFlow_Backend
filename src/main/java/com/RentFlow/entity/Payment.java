@@ -2,7 +2,7 @@ package com.RentFlow.entity;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-
+import com.RentFlow.enums.PaymentType;
 import javax.persistence.Column;
 import javax.persistence.Entity;
 import javax.persistence.EnumType;
@@ -65,6 +65,13 @@ public class Payment extends BaseEntity {
 
     @Column(length = 100)
     private String transactionReference;
+    @Enumerated(EnumType.STRING)
+    @Column(
+            name = "payment_type",
+            nullable = false,
+            length = 30
+    )
+    private PaymentType paymentType = PaymentType.RENT;
 
     public Payment() {
     }
@@ -75,6 +82,14 @@ public class Payment extends BaseEntity {
 
     public void setLease(Lease lease) {
         this.lease = lease;
+    }
+    
+    public PaymentType getPaymentType() {
+        return paymentType;
+    }
+
+    public void setPaymentType(PaymentType paymentType) {
+        this.paymentType = paymentType;
     }
 
     public BigDecimal getAmount() {

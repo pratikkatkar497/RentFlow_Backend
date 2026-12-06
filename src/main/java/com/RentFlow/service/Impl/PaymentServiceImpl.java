@@ -38,7 +38,9 @@ import com.RentFlow.entity.UnitOwnership;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
 import com.RentFlow.enums.NotificationType;
+import com.RentFlow.enums.PaymentMethod;
 import com.RentFlow.enums.PaymentStatus;
+import com.RentFlow.enums.PaymentType;
 import com.RentFlow.enums.UnitOwnershipStatus;
 import com.RentFlow.exception.AccessDeniedException;
 import com.RentFlow.exception.BadRequestException;
@@ -180,6 +182,95 @@ public class PaymentServiceImpl
             }
         });
     }
+    
+    @Override
+    public PaymentResponseDTO confirmVerifiedOnlinePayment(
+            Long paymentId,
+            String gatewayPaymentId) {
+
+        User currentUser = getCurrentUser();
+
+        Tenant tenant = tenantRepository
+                .findByEmail(currentUser.getEmail())
+                .orElseThrow(() -> new AccessDeniedException(
+                        "Only a tenant can complete an online payment"));
+
+        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Payment not found"));
+
+        if (payment.getLease() == null
+                || payment.getLease().getTenant() == null
+                || !payment.getLease().getTenant().getId()
+                        .equals(tenant.getId())) {
+            throw new AccessDeniedException(
+                    "You cannot pay another tenant's payment");
+        }
+
+        PaymentType type = payment.getPaymentType();
+
+        if (type != PaymentType.RENT
+                && type != PaymentType.SECURITY_DEPOSIT) {
+            throw new BadRequestException(
+                    "Online payment is not supported for this payment type");
+        }
+
+        if (payment.getStatus() == PaymentStatus.PAID) {
+            if (gatewayPaymentId != null
+                    && gatewayPaymentId.equals(
+                            payment.getTransactionReference())) {
+                return convertToResponse(payment);
+            }
+
+            throw new BadRequestException(
+                    "Payment is already marked as PAID");
+        }
+
+        if (payment.getStatus() != PaymentStatus.PENDING
+                && payment.getStatus() != PaymentStatus.OVERDUE) {
+            throw new BadRequestException(
+                    "Only pending or overdue payments can be paid online");
+        }
+
+        if (gatewayPaymentId == null
+                || gatewayPaymentId.trim().isEmpty()) {
+            throw new BadRequestException(
+                    "Verified Razorpay payment ID is required");
+        }
+
+        String transactionId = gatewayPaymentId.trim();
+
+        OptionalPaymentReferenceCheck(paymentId, transactionId);
+
+        LocalDate paymentDate = LocalDate.now();
+
+        validatePaymentDates(
+                payment.getLease(),
+                payment.getDueDate(),
+                paymentDate);
+
+        payment.setPaymentDate(paymentDate);
+        payment.setPaymentMethod(PaymentMethod.ONLINE);
+        payment.setTransactionReference(transactionId);
+        payment.setStatus(PaymentStatus.PAID);
+
+        Payment updatedPayment;
+
+        try {
+            updatedPayment = paymentRepository.saveAndFlush(payment);
+        } catch (DataIntegrityViolationException ex) {
+            throw new BadRequestException(
+                    "This gateway transaction has already been recorded");
+        }
+
+        runAfterCommit(
+                updatedPayment.getId(),
+                "PAYMENT_RECEIVED",
+                () -> notifyPaymentReceived(updatedPayment));
+
+        return convertToResponse(updatedPayment);
+    }
+    
     // =========================================================
     // LEASE PROPERTY
     // =========================================================
@@ -531,11 +622,13 @@ public class PaymentServiceImpl
                 request.getDueDate(),
                 request.getPaymentDate());
 
-        if (paymentRepository.existsByLeaseAndDueDate(
-                lease,
-                request.getDueDate())) {
+        if (paymentRepository
+                .existsByLeaseAndDueDateAndPaymentType(
+                        lease,
+                        request.getDueDate(),
+                        PaymentType.RENT)) {
             throw new BadRequestException(
-                    "Payment already exists for this due date");
+                    "Rent payment already exists for this due date");
         }
 
         String transactionReference =
@@ -557,6 +650,7 @@ public class PaymentServiceImpl
         payment.setPaymentDate(request.getPaymentDate());
         payment.setPaymentMethod(request.getPaymentMethod());
         payment.setTransactionReference(transactionReference);
+        payment.setPaymentType(PaymentType.RENT);
         payment.setStatus(PaymentStatus.PAID);
 
         Payment savedPayment;
@@ -714,13 +808,16 @@ public class PaymentServiceImpl
         if (request.getDueDate() != null
                 && !request.getDueDate().equals(payment.getDueDate())) {
 
-            if (paymentRepository.existsByLeaseAndDueDate(
-                    lease,
-                    request.getDueDate())) {
-                throw new BadRequestException(
-                        "Another payment already exists for this due date");
-            }
-
+        	if (paymentRepository
+        	        .existsByLeaseAndDueDateAndPaymentTypeAndIdNot(
+        	                lease,
+        	                request.getDueDate(),
+        	                payment.getPaymentType(),
+        	                payment.getId())) {
+        	    throw new BadRequestException(
+        	            "Another payment of this type already exists "
+        	                    + "for this due date");
+        	}
             payment.setDueDate(request.getDueDate());
         }
 
@@ -1121,18 +1218,68 @@ public class PaymentServiceImpl
 	            + " for "
 	            + property.getPropertyName()
 	            + " has been marked as paid.";
-
 	    notificationOutboxService.enqueue(
-	            "PAYMENT_OVERDUE:" + payment.getId(),
+	            "PAYMENT_RECEIVED:" + payment.getId(),
 	            tenantUser.getId(),
-	            NotificationType.PAYMENT_OVERDUE,
-	            "Payment Overdue",
-	            "Your rent payment of ₹"
-	                    + payment.getAmount()
-	                    + " was due on "
-	                    + payment.getDueDate()
-	                    + " and is now overdue."
+	            NotificationType.PAYMENT_RECEIVED,
+	            "Payment Received",
+	            "Your payment of ₹" + payment.getAmount()
+	                    + " for " + property.getPropertyName()
+	                    + " has been marked as paid."
 	    );
+	    
+	}
+	
+	@Override
+	@Transactional
+	public PaymentResponseDTO generateSecurityDepositPayment(
+	        GeneratePaymentRequestDTO request) {
+
+	    if (request == null || request.getLeaseId() == null) {
+	        throw new BadRequestException("Lease ID is required");
+	    }
+
+	    if (request.getDueDate() == null) {
+	        throw new BadRequestException("Due date is required");
+	    }
+
+	    User currentUser = getCurrentUser();
+
+	    Lease lease = getLease(request.getLeaseId());
+
+	    validateUnitOwnership(lease.getUnit(), currentUser);
+
+	    if (lease.getStatus() != LeaseStatus.ACTIVE) {
+	        throw new BadRequestException(
+	                "A security-deposit payment can only be generated for an active lease");
+	    }
+
+	    if (lease.getSecurityDeposit() == null
+	            || lease.getSecurityDeposit().signum() <= 0) {
+	        throw new BadRequestException(
+	                "A valid security-deposit amount must be configured on the lease");
+	    }
+
+	    if (paymentRepository.existsByLeaseAndPaymentType(
+	            lease, PaymentType.SECURITY_DEPOSIT)) {
+	        throw new BadRequestException(
+	                "A security-deposit payment record already exists for this lease");
+	    }
+
+	    Payment payment = new Payment();
+
+	    payment.setLease(lease);
+	    payment.setAmount(lease.getSecurityDeposit());
+	    payment.setDueDate(request.getDueDate());
+	    payment.setPaymentDate(null);
+	    payment.setPaymentMethod(null);
+	    payment.setTransactionReference(null);
+	    payment.setPaymentType(PaymentType.SECURITY_DEPOSIT);
+	    payment.setStatus(PaymentStatus.PENDING);
+
+	    Payment savedPayment = paymentRepository.save(payment);
+
+	    return convertToResponse(savedPayment);
 	}
  // =========================================================
  // UPDATE OVERDUE PAYMENTS
@@ -1266,12 +1413,12 @@ public class PaymentServiceImpl
         );
 
         if (paymentRepository
-                .existsByLeaseAndDueDate(
+                .existsByLeaseAndDueDateAndPaymentType(
                         lease,
-                        request.getDueDate())) {
-
+                        request.getDueDate(),
+                        PaymentType.RENT)) {
             throw new BadRequestException(
-                    "Payment already exists for this due date");
+                    "Rent payment already exists for this due date");
         }
 
         Payment payment =
@@ -1293,6 +1440,7 @@ public class PaymentServiceImpl
 
         payment.setPaymentMethod(
                 null);
+        payment.setPaymentType(PaymentType.RENT);
 
         payment.setTransactionReference(
                 null);
@@ -1392,9 +1540,11 @@ public class PaymentServiceImpl
 
             // Fast duplicate check. The database unique constraint
             // remains the final protection against concurrent inserts.
-            if (paymentRepository.existsByLeaseAndDueDate(
-                    lease,
-                    billingDate)) {
+            if (paymentRepository
+                    .existsByLeaseAndDueDateAndPaymentType(
+                            lease,
+                            billingDate,
+                            PaymentType.RENT)) {
                 continue;
             }
 
@@ -1407,6 +1557,7 @@ public class PaymentServiceImpl
             payment.setPaymentMethod(null);
             payment.setTransactionReference(null);
             payment.setStatus(PaymentStatus.PENDING);
+            payment.setPaymentType(PaymentType.RENT);
 
             try {
 

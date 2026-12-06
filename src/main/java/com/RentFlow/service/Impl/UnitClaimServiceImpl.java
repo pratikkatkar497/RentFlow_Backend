@@ -4,7 +4,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
-
+import com.RentFlow.service.SubscriptionLimitService;
 import javax.persistence.EntityManager;
 import javax.persistence.LockModeType;
 
@@ -52,6 +52,7 @@ public class UnitClaimServiceImpl implements UnitClaimService {
     private final LeaseRepository leaseRepository;
     private final UserRepository userRepository;
     private final EntityManager entityManager;
+    private final SubscriptionLimitService subscriptionLimitService;
 
     public UnitClaimServiceImpl(
             UnitClaimRepository unitClaimRepository,
@@ -60,6 +61,7 @@ public class UnitClaimServiceImpl implements UnitClaimService {
             TenantRepository tenantRepository,
             LeaseRepository leaseRepository,
             UserRepository userRepository,
+            SubscriptionLimitService subscriptionLimitService,
             EntityManager entityManager) {
 
         this.unitClaimRepository = unitClaimRepository;
@@ -69,6 +71,7 @@ public class UnitClaimServiceImpl implements UnitClaimService {
         this.leaseRepository = leaseRepository;
         this.userRepository = userRepository;
         this.entityManager = entityManager;
+        this.subscriptionLimitService = subscriptionLimitService;
     }
 
     // =========================================================
@@ -354,19 +357,50 @@ public UnitClaimResponseDTO approveClaim(
                 "Unit has an active tenant and cannot be claimed");
     }
 
-    // 6. POLICY A: never transfer existing ownership.
-    UnitOwnership activeOwnership = unitOwnershipRepository
-            .findByUnitAndStatus(
-                    lockedUnit, UnitOwnershipStatus.ACTIVE)
-            .orElse(null);
 
-    if (activeOwnership != null) {
+    // 6. Confirm the requesting user still belongs to
+    //    the organization requesting the unit.
+    if (requestingUser.getOrganization() == null
+            || !organization.getId().equals(
+                    requestingUser.getOrganization().getId())) {
         throw new BadRequestException(
-                "Unit already has an active owner; "
-                + "ownership transfer is not allowed through unit claims");
+                "Claim requester no longer belongs to the requesting organization");
     }
 
-    // 7. Create ownership only for an unowned unit.
+    // 7. Check the receiving organization's unit quota.
+    //    The quota service must count active UnitOwnership
+    //    records by organization, not property ownership.
+    subscriptionLimitService.checkUnitLimit(
+            organization.getId());
+
+    // 8. Find any current active ownership.
+    UnitOwnership activeOwnership =
+            unitOwnershipRepository
+                    .findByUnitAndStatus(
+                            lockedUnit,
+                            UnitOwnershipStatus.ACTIVE)
+                    .orElse(null);
+
+    // Do not allow a redundant transfer to the same organization.
+    if (activeOwnership != null
+            && activeOwnership.getOrganization() != null
+            && organization.getId().equals(
+                    activeOwnership.getOrganization().getId())) {
+        throw new BadRequestException(
+                "The requesting organization already owns this unit");
+    }
+
+    // 9. Preserve the previous ownership record as history.
+    if (activeOwnership != null) {
+        activeOwnership.setStatus(
+                UnitOwnershipStatus.INACTIVE);
+        activeOwnership.setEndDate(LocalDate.now());
+
+        unitOwnershipRepository.saveAndFlush(
+                activeOwnership);
+    }
+
+    // 10. Create the new active ownership.
     UnitOwnership newOwnership = new UnitOwnership();
 
     newOwnership.setUnit(lockedUnit);
@@ -378,6 +412,13 @@ public UnitClaimResponseDTO approveClaim(
     newOwnership.setGrantedAt(LocalDateTime.now());
 
     unitOwnershipRepository.saveAndFlush(newOwnership);
+
+    // Unit.owner is a legacy field used elsewhere in the
+    // existing application. Keep it synchronized with the
+    // new responsible user.
+    lockedUnit.setOwner(requestingUser);
+    unitRepository.saveAndFlush(lockedUnit);
+
 
     // 8. Approve the claim in the same transaction.
     claim.setStatus(UnitClaimStatus.APPROVED);

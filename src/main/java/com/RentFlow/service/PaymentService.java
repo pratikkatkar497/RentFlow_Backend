@@ -98,6 +98,15 @@ public interface PaymentService {
     // =========================================================
 
     void updateOverduePayments();
-
+    /**
+     * Finalize a tenant rent payment only after server-side
+     * Razorpay verification.
+     */
+    PaymentResponseDTO confirmVerifiedOnlinePayment(
+            Long paymentId,
+            String gatewayPaymentId
+    );
+    PaymentResponseDTO generateSecurityDepositPayment(
+            GeneratePaymentRequestDTO request);
 	
 }

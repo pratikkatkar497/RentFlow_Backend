@@ -328,4 +328,20 @@ public class PaymentController {
                         AppConstants.SUCCESS,
                         response));
     }
+    
+    @PostMapping("/security-deposit/generate")
+    public ResponseEntity<ApiResponse<PaymentResponseDTO>>
+            generateSecurityDepositPayment(
+                    @Valid @RequestBody GeneratePaymentRequestDTO request) {
+
+        PaymentResponseDTO response =
+                paymentService.generateSecurityDepositPayment(request);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(new ApiResponse<>(
+                        true,
+                        "Security-deposit payment generated successfully",
+                        response));
+    }
 }

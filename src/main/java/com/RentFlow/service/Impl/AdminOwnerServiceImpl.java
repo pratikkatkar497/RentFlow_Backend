@@ -19,6 +19,7 @@ import com.RentFlow.exception.BusinessException;
 import com.RentFlow.exception.ResourceNotFoundException;
 import com.RentFlow.repository.OrganizationRepository;
 import com.RentFlow.repository.RoleRepository;
+import com.RentFlow.repository.SubscriptionRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.AdminOwnerService;
 import com.RentFlow.service.SubscriptionLimitService;
@@ -39,12 +40,15 @@ public class AdminOwnerServiceImpl
 
     private final SubscriptionLimitService
             subscriptionLimitService;
+    
+    private final SubscriptionRepository subscriptionRepository;
 
     public AdminOwnerServiceImpl(
             UserRepository userRepository,
             RoleRepository roleRepository,
             OrganizationRepository organizationRepository,
             PasswordEncoder passwordEncoder,
+            SubscriptionRepository subscriptionRepository,
             SubscriptionLimitService subscriptionLimitService) {
 
         this.userRepository =
@@ -61,6 +65,7 @@ public class AdminOwnerServiceImpl
 
         this.subscriptionLimitService =
                 subscriptionLimitService;
+        this.subscriptionRepository = subscriptionRepository;
     }
 
     @Override
@@ -428,6 +433,15 @@ public class AdminOwnerServiceImpl
                     user.getOrganization()
                             .getName());
         }
+        subscriptionRepository
+        .findByOrganizationId(user.getOrganization().getId())
+        .ifPresent(subscription -> {
+            if (subscription.getPlan() != null) {
+                response.setPlanName(
+                        subscription.getPlan().getName()
+                );
+            }
+        });
 
         response.setCreatedAt(
                 user.getCreatedAt());

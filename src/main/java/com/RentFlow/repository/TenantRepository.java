@@ -85,7 +85,7 @@ public interface TenantRepository
     // Organization Queries
     // =========================================================
 
-    long countByPropertyOwnerOrganizationId(
+    long countByPropertyOrganizationId(
             Long organizationId);
 
     // =========================================================
@@ -119,4 +119,13 @@ public interface TenantRepository
     Optional<Tenant> findByIdForUpdate(
             @Param("tenantId")
             Long tenantId);
+    
+    @Query("""
+    	    SELECT COUNT(DISTINCT t.id)
+    	    FROM Tenant t
+    	    JOIN t.user tenantUser
+    	    WHERE tenantUser.organization.id = :organizationId
+    	    """)
+    	long countByTenantUserOrganizationId(
+    	        @Param("organizationId") Long organizationId);
 }

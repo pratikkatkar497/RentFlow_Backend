@@ -1,6 +1,7 @@
 
 package com.RentFlow.specification;
 
+import javax.persistence.criteria.Expression;
 import javax.persistence.criteria.Predicate;
 import javax.persistence.criteria.Subquery;
 
@@ -15,7 +16,9 @@ import com.RentFlow.enums.UnitStatus;
 
 public final class UnitSpecification {
 
-    private UnitSpecification() {
+    private static Expression<Boolean> organizationUnitOwnershipPredicate;
+
+	private UnitSpecification() {
     }
 
     public static Specification<Unit> filterUnits(
@@ -136,56 +139,42 @@ public final class UnitSpecification {
                             PropertyAccessStatus.ACTIVE)
             );
 
-            Predicate propertyAccessPredicate =
-                    cb.exists(
-                            propertyAccessSubquery);
+            Predicate hasPropertyAccess =
+                    cb.exists(propertyAccessSubquery);
 
-            // =====================================================
-            // UNIT OWNERSHIP
-            // =====================================================
-
-            Subquery<Long> unitOwnershipSubquery =
+            // Property access alone does not grant access to every unit.
+            // The unit must also be actively assigned to this organization.
+            Subquery<Long> organizationOwnershipSubquery =
                     query.subquery(Long.class);
 
             javax.persistence.criteria.Root<UnitOwnership>
-                    ownershipRoot =
-                    unitOwnershipSubquery.from(
-                            UnitOwnership.class);
+                    organizationOwnershipRoot =
+                    organizationOwnershipSubquery.from(UnitOwnership.class);
 
-            unitOwnershipSubquery.select(
-                    cb.literal(1L));
+            organizationOwnershipSubquery.select(cb.literal(1L));
 
-            unitOwnershipSubquery.where(
-
-                    /*
-                     * Same Unit.
-                     */
+            organizationOwnershipSubquery.where(
                     cb.equal(
-                            ownershipRoot
+                            organizationOwnershipRoot
                                     .get("unit")
                                     .get("id"),
                             root.get("id")),
 
-                    /*
-                     * Current authenticated user.
-                     */
                     cb.equal(
-                            ownershipRoot
-                                    .get("user")
+                            organizationOwnershipRoot
+                                    .get("organization")
                                     .get("id"),
-                            userId),
+                            organizationId),
 
-                    /*
-                     * Only ACTIVE ownership grants access.
-                     */
                     cb.equal(
-                            ownershipRoot.get("status"),
+                            organizationOwnershipRoot.get("status"),
                             UnitOwnershipStatus.ACTIVE)
             );
 
-            Predicate unitOwnershipPredicate =
-                    cb.exists(
-                            unitOwnershipSubquery);
+            Predicate propertyAccessPredicate =
+                    cb.and(
+                            hasPropertyAccess,
+                            cb.exists(organizationOwnershipSubquery));
 
             // =====================================================
             // FINAL ACCESS PREDICATE
@@ -216,7 +205,7 @@ public final class UnitSpecification {
                 accessPredicate =
                         cb.or(
                                 propertyAccessPredicate,
-                                unitOwnershipPredicate);
+                                organizationUnitOwnershipPredicate);
             }
 
             predicate =

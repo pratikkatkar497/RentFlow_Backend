@@ -49,7 +49,7 @@ public interface UnitRepository
     long countByPropertyId(
             Long propertyId);
 
-    long countByPropertyOwnerOrganizationId(
+    long countByPropertyOrganizationId(
             Long organizationId);
 
     long countByPropertyIdAndStatus(
@@ -63,7 +63,7 @@ public interface UnitRepository
     Optional<Unit> findByIdAndPropertyOwner(
             Long unitId,
             User owner);
-
+    List<Unit> findByOwner(User owner);
     // =========================================================
     // Find units in a property that are actively owned by user
     //
@@ -105,6 +105,41 @@ public interface UnitRepository
 
             @Param("status")
             UnitOwnershipStatus status);
+    
+
+    @Query("""
+            SELECT DISTINCT u
+            FROM Unit u
+            JOIN UnitOwnership ownership
+                ON ownership.unit = u
+            WHERE u.property.id = :propertyId
+              AND ownership.organization.id = :organizationId
+              AND ownership.status = :status
+            ORDER BY u.id ASC
+            """)
+    List<Unit> findOwnedUnitsByPropertyAndOrganization(
+            @Param("propertyId") Long propertyId,
+            @Param("organizationId") Long organizationId,
+            @Param("status") UnitOwnershipStatus status);
+
+    
+    
+    @Query("""
+            SELECT u
+            FROM Unit u
+            WHERE u.property.id = :propertyId
+              AND EXISTS (
+                  SELECT o.id
+                  FROM UnitOwnership o
+                  WHERE o.unit = u
+                    AND o.organization.id = :organizationId
+                    AND o.status = :status
+              )
+            """)
+    List<Unit> findByPropertyAndOwningOrganization(
+            @Param("propertyId") Long propertyId,
+            @Param("organizationId") Long organizationId,
+            @Param("status") UnitOwnershipStatus status);
 
     // =========================================================
     // Property Unit Summary
