@@ -13,7 +13,8 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-
+import com.RentFlow.entity.UnitOwnership;
+import com.RentFlow.enums.UnitOwnershipStatus;
 import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Tenant;
 import com.RentFlow.entity.Unit;
@@ -128,4 +129,74 @@ public interface TenantRepository
     	    """)
     	long countByTenantUserOrganizationId(
     	        @Param("organizationId") Long organizationId);
+    
+    
+ // =========================================================
+ // ORGANIZATION + UNIT OWNERSHIP SCOPED QUERIES
+ // =========================================================
+
+ /**
+  * Returns only tenants whose assigned unit has an ACTIVE
+  * UnitOwnership record belonging to the requested organization.
+  *
+  * Property.owner is deliberately not used because a physical
+  * property can be shared by multiple organizations.
+  */
+ @Query(
+     value = """
+         SELECT t
+         FROM Tenant t
+         WHERE t.unit IS NOT NULL
+           AND EXISTS (
+               SELECT ownership.id
+               FROM UnitOwnership ownership
+               WHERE ownership.unit = t.unit
+                 AND ownership.organization.id = :organizationId
+                 AND ownership.status = :ownershipStatus
+           )
+           AND (:tenantStatus IS NULL OR t.status = :tenantStatus)
+         """,
+     countQuery = """
+         SELECT COUNT(t.id)
+         FROM Tenant t
+         WHERE t.unit IS NOT NULL
+           AND EXISTS (
+               SELECT ownership.id
+               FROM UnitOwnership ownership
+               WHERE ownership.unit = t.unit
+                 AND ownership.organization.id = :organizationId
+                 AND ownership.status = :ownershipStatus
+           )
+           AND (:tenantStatus IS NULL OR t.status = :tenantStatus)
+         """
+ )
+ Page<Tenant> findAllByOrganizationAndOwnershipStatus(
+         @Param("organizationId") Long organizationId,
+         @Param("ownershipStatus") UnitOwnershipStatus ownershipStatus,
+         @Param("tenantStatus") TenantStatus tenantStatus,
+         Pageable pageable);
+
+
+ /**
+  * Fetches a tenant only if the tenant's currently assigned
+  * unit belongs to the requested organization through
+  * ACTIVE UnitOwnership.
+  */
+ @Query("""
+     SELECT t
+     FROM Tenant t
+     WHERE t.id = :tenantId
+       AND t.unit IS NOT NULL
+       AND EXISTS (
+           SELECT ownership.id
+           FROM UnitOwnership ownership
+           WHERE ownership.unit = t.unit
+             AND ownership.organization.id = :organizationId
+             AND ownership.status = :ownershipStatus
+       )
+     """)
+ Optional<Tenant> findByIdAndOrganizationAndOwnershipStatus(
+         @Param("tenantId") Long tenantId,
+         @Param("organizationId") Long organizationId,
+         @Param("ownershipStatus") UnitOwnershipStatus ownershipStatus);
 }

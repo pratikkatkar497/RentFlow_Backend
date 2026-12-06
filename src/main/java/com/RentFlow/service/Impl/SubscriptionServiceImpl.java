@@ -1,3 +1,4 @@
+
 package com.RentFlow.service.Impl;
 
 import java.math.BigDecimal;
@@ -350,248 +351,254 @@ public class SubscriptionServiceImpl implements SubscriptionService {
     // RAZORPAY ORDER CREATION
     // ---------------------------------------------------------
 
+    @Override
+    @Transactional
+    public RazorpayOrderResponseDTO createRazorpayOrder(
+            Long organizationId,
+            SubscriptionRequestDTO request) {
 
-@Override
-@Transactional
-public RazorpayOrderResponseDTO createRazorpayOrder(
-        Long organizationId,
-        SubscriptionRequestDTO request) {
+        if (organizationId == null || request == null
+                || request.getPlanId() == null) {
+            throw new BadRequestException(
+                    "Organization and subscription plan are required");
+        }
 
-    if (organizationId == null || request == null
-            || request.getPlanId() == null) {
-        throw new BadRequestException(
-                "Organization and subscription plan are required");
+        Organization organization = organizationRepository
+                .findById(organizationId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Organization not found with id: " + organizationId));
+
+        SubscriptionPlan plan = subscriptionPlanRepository
+                .findById(request.getPlanId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Subscription plan not found with id: "
+                                + request.getPlanId()));
+
+        if (!Boolean.TRUE.equals(plan.getActive())) {
+            throw new BadRequestException(
+                    "Selected subscription plan is inactive");
+        }
+
+        if (isFreePlan(plan)
+                || plan.getPrice() == null
+                || plan.getPrice().signum() <= 0) {
+            throw new BadRequestException(
+                    "Razorpay checkout is only available for paid plans");
+        }
+
+        // Razorpay accepts amounts in paise for INR.
+        final long expectedAmountInPaise;
+
+        try {
+            expectedAmountInPaise = plan.getPrice()
+                    .multiply(new BigDecimal("100"))
+                    .longValueExact();
+        } catch (ArithmeticException ex) {
+            throw new BadRequestException(
+                    "Plan price must be a valid INR amount with no fractional paise");
+        }
+
+        String receipt = "RF-" + organizationId + "-"
+                + System.currentTimeMillis();
+
+        Map<String, Object> razorpayOrder =
+                razorpayClientService.createOrder(plan.getPrice(), receipt);
+
+        Object razorpayOrderId = razorpayOrder.get("id");
+        Object razorpayAmount = razorpayOrder.get("amount");
+        Object razorpayCurrency = razorpayOrder.get("currency");
+
+        if (razorpayOrderId == null
+                || razorpayAmount == null
+                || razorpayCurrency == null) {
+            throw new IllegalStateException(
+                    "Razorpay returned an incomplete order response");
+        }
+
+        long returnedAmount;
+
+        try {
+            returnedAmount = ((Number) razorpayAmount).longValue();
+        } catch (ClassCastException ex) {
+            throw new IllegalStateException(
+                    "Razorpay returned an invalid order amount", ex);
+        }
+
+        if (returnedAmount != expectedAmountInPaise
+                || !"INR".equals(String.valueOf(razorpayCurrency))) {
+            throw new IllegalStateException(
+                    "Razorpay order amount or currency does not match the plan");
+        }
+
+        PaymentOrder paymentOrder = new PaymentOrder();
+
+        paymentOrder.setOrganization(organization);
+        paymentOrder.setPlan(plan);
+
+        // NEW: Preserve the owner who initiated this purchase.
+        paymentOrder.setPurchaser(organization.getOwner());
+
+        paymentOrder.setRazorpayOrderId(String.valueOf(razorpayOrderId));
+        paymentOrder.setAmount(plan.getPrice());
+        paymentOrder.setCurrency("INR");
+        paymentOrder.setStatus(PaymentOrderStatus.CREATED);
+
+        // createdAt is automatically populated by PaymentOrder.@PrePersist.
+        paymentOrderRepository.save(paymentOrder);
+
+        return new RazorpayOrderResponseDTO(
+                razorpayClientService.getKeyId(),
+                String.valueOf(razorpayOrderId),
+                returnedAmount,
+                "INR",
+                plan.getName(),
+                plan.getPrice());
     }
-
-    Organization organization = organizationRepository
-            .findById(organizationId)
-            .orElseThrow(() -> new ResourceNotFoundException(
-                    "Organization not found with id: " + organizationId));
-
-    SubscriptionPlan plan = subscriptionPlanRepository
-            .findById(request.getPlanId())
-            .orElseThrow(() -> new ResourceNotFoundException(
-                    "Subscription plan not found with id: "
-                            + request.getPlanId()));
-
-    if (!Boolean.TRUE.equals(plan.getActive())) {
-        throw new BadRequestException(
-                "Selected subscription plan is inactive");
-    }
-
-    if (isFreePlan(plan)
-            || plan.getPrice() == null
-            || plan.getPrice().signum() <= 0) {
-        throw new BadRequestException(
-                "Razorpay checkout is only available for paid plans");
-    }
-
-    // Razorpay accepts amounts in paise for INR.
-    final long expectedAmountInPaise;
-
-    try {
-        expectedAmountInPaise = plan.getPrice()
-                .multiply(new BigDecimal("100"))
-                .longValueExact();
-    } catch (ArithmeticException ex) {
-        throw new BadRequestException(
-                "Plan price must be a valid INR amount with no fractional paise");
-    }
-
-    String receipt = "RF-" + organizationId + "-"
-            + System.currentTimeMillis();
-
-    Map<String, Object> razorpayOrder =
-            razorpayClientService.createOrder(plan.getPrice(), receipt);
-
-    Object razorpayOrderId = razorpayOrder.get("id");
-    Object razorpayAmount = razorpayOrder.get("amount");
-    Object razorpayCurrency = razorpayOrder.get("currency");
-
-    if (razorpayOrderId == null
-            || razorpayAmount == null
-            || razorpayCurrency == null) {
-        throw new IllegalStateException(
-                "Razorpay returned an incomplete order response");
-    }
-
-    long returnedAmount;
-
-    try {
-        returnedAmount = ((Number) razorpayAmount).longValue();
-    } catch (ClassCastException ex) {
-        throw new IllegalStateException(
-                "Razorpay returned an invalid order amount", ex);
-    }
-
-    if (returnedAmount != expectedAmountInPaise
-            || !"INR".equals(String.valueOf(razorpayCurrency))) {
-        throw new IllegalStateException(
-                "Razorpay order amount or currency does not match the plan");
-    }
-
-    PaymentOrder paymentOrder = new PaymentOrder();
-    paymentOrder.setOrganization(organization);
-    paymentOrder.setPlan(plan);
-    paymentOrder.setRazorpayOrderId(String.valueOf(razorpayOrderId));
-    paymentOrder.setAmount(plan.getPrice());
-    paymentOrder.setCurrency("INR");
-    paymentOrder.setStatus(PaymentOrderStatus.CREATED);
-
-    paymentOrderRepository.save(paymentOrder);
-
-    return new RazorpayOrderResponseDTO(
-            razorpayClientService.getKeyId(),
-            String.valueOf(razorpayOrderId),
-            returnedAmount,
-            "INR",
-            plan.getName(),
-            plan.getPrice());
-}
-
 
     // ---------------------------------------------------------
     // RAZORPAY PAYMENT VERIFICATION
     // ---------------------------------------------------------
 
+    @Override
+    @Transactional
+    public SubscriptionResponseDTO verifyRazorpayPayment(
+            Long organizationId,
+            RazorpayPaymentVerificationDTO request) {
 
+        if (organizationId == null || request == null
+                || request.getRazorpayOrderId() == null
+                || request.getRazorpayOrderId().trim().isEmpty()
+                || request.getRazorpayPaymentId() == null
+                || request.getRazorpayPaymentId().trim().isEmpty()
+                || request.getRazorpaySignature() == null
+                || request.getRazorpaySignature().trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Order ID, payment ID, and signature are required");
+        }
 
-@Override
-@Transactional
-public SubscriptionResponseDTO verifyRazorpayPayment(
-        Long organizationId,
-        RazorpayPaymentVerificationDTO request) {
+        String orderId = request.getRazorpayOrderId().trim();
+        String paymentId = request.getRazorpayPaymentId().trim();
+        String signature = request.getRazorpaySignature().trim();
 
-    if (organizationId == null || request == null
-            || request.getRazorpayOrderId() == null
-            || request.getRazorpayOrderId().trim().isEmpty()
-            || request.getRazorpayPaymentId() == null
-            || request.getRazorpayPaymentId().trim().isEmpty()
-            || request.getRazorpaySignature() == null
-            || request.getRazorpaySignature().trim().isEmpty()) {
-        throw new IllegalArgumentException(
-                "Order ID, payment ID, and signature are required");
+        // Lock the organization first to serialize verification attempts
+        // for different orders belonging to the same organization.
+        Organization organization = organizationRepository
+                .findByIdForUpdate(organizationId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Organization not found"));
+
+        PaymentOrder order = paymentOrderRepository
+                .findByRazorpayOrderIdForUpdate(orderId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Payment order not found"));
+
+        if (order.getOrganization() == null
+                || !organizationId.equals(order.getOrganization().getId())) {
+            throw new IllegalArgumentException(
+                    "Payment order does not belong to this organization");
+        }
+
+        if (order.getStatus() != PaymentOrderStatus.CREATED) {
+            throw new IllegalArgumentException(
+                    "Payment order has already been processed");
+        }
+
+        if (order.getPlan() == null
+                || order.getAmount() == null
+                || order.getAmount().signum() <= 0
+                || !"INR".equals(order.getCurrency())) {
+            throw new IllegalArgumentException(
+                    "Saved payment order has invalid details");
+        }
+
+        if (!razorpayClientService.verifySignature(
+                orderId, paymentId, signature)) {
+            throw new IllegalArgumentException(
+                    "Invalid Razorpay payment signature");
+        }
+
+        if (paymentOrderRepository.existsByRazorpayPaymentId(paymentId)) {
+            throw new IllegalArgumentException(
+                    "This payment has already been used");
+        }
+
+        Map<String, Object> payment =
+                razorpayClientService.fetchPayment(paymentId);
+
+        if (!orderId.equals(String.valueOf(payment.get("order_id")))) {
+            throw new IllegalArgumentException(
+                    "Payment does not match the order");
+        }
+
+        if (!"captured".equals(payment.get("status"))) {
+            throw new IllegalArgumentException(
+                    "Payment has not been captured");
+        }
+
+        if (!"INR".equals(payment.get("currency"))) {
+            throw new IllegalArgumentException(
+                    "Payment currency does not match INR");
+        }
+
+        Object amountObject = payment.get("amount");
+
+        if (!(amountObject instanceof Number)) {
+            throw new IllegalArgumentException(
+                    "Invalid payment amount returned by Razorpay");
+        }
+
+        long expectedAmount = order.getAmount()
+                .multiply(new BigDecimal("100"))
+                .longValueExact();
+
+        long paidAmount = ((Number) amountObject).longValue();
+
+        if (expectedAmount != paidAmount) {
+            throw new IllegalArgumentException(
+                    "Payment amount does not match the saved order");
+        }
+
+        if (!Boolean.TRUE.equals(order.getPlan().getActive())) {
+            throw new IllegalArgumentException(
+                    "The selected plan is no longer active");
+        }
+
+        Subscription subscription = subscriptionRepository
+                .findByOrganizationId(organizationId)
+                .orElse(null);
+
+        if (subscription == null) {
+            subscription = new Subscription();
+            subscription.setOrganization(organization);
+        }
+
+        LocalDateTime startDate = LocalDateTime.now();
+
+        subscription.setPlan(order.getPlan());
+        subscription.setPrice(order.getAmount());
+        subscription.setStatus(SubscriptionStatus.ACTIVE);
+        subscription.setStartDate(startDate);
+        subscription.setEndDate(
+                calculateEndDate(startDate, order.getPlan()));
+        subscription.setRenewalDate(
+                calculateRenewalDate(startDate, order.getPlan()));
+        subscription.setAutoRenew(false);
+        subscription.setExternalSubscriptionId(paymentId);
+        subscription.setPaymentProvider("RAZORPAY");
+
+        Subscription savedSubscription =
+                subscriptionRepository.save(subscription);
+
+        order.setRazorpayPaymentId(paymentId);
+        order.setStatus(PaymentOrderStatus.PAID);
+
+        // NEW: Record when Razorpay payment was successfully verified.
+        order.setPaidAt(LocalDateTime.now());
+
+        paymentOrderRepository.save(order);
+
+        return mapToResponse(savedSubscription);
     }
-
-    String orderId = request.getRazorpayOrderId().trim();
-    String paymentId = request.getRazorpayPaymentId().trim();
-    String signature = request.getRazorpaySignature().trim();
-
-    // Lock the organization first to serialize verification attempts
-    // for different orders belonging to the same organization.
-    Organization organization = organizationRepository
-            .findByIdForUpdate(organizationId)
-            .orElseThrow(() ->
-                    new IllegalArgumentException("Organization not found"));
-
-    PaymentOrder order = paymentOrderRepository
-            .findByRazorpayOrderIdForUpdate(orderId)
-            .orElseThrow(() ->
-                    new IllegalArgumentException("Payment order not found"));
-
-    if (order.getOrganization() == null
-            || !organizationId.equals(order.getOrganization().getId())) {
-        throw new IllegalArgumentException(
-                "Payment order does not belong to this organization");
-    }
-
-    if (order.getStatus() != PaymentOrderStatus.CREATED) {
-        throw new IllegalArgumentException(
-                "Payment order has already been processed");
-    }
-
-    if (order.getPlan() == null
-            || order.getAmount() == null
-            || order.getAmount().signum() <= 0
-            || !"INR".equals(order.getCurrency())) {
-        throw new IllegalArgumentException(
-                "Saved payment order has invalid details");
-    }
-
-    if (!razorpayClientService.verifySignature(
-            orderId, paymentId, signature)) {
-        throw new IllegalArgumentException(
-                "Invalid Razorpay payment signature");
-    }
-
-    if (paymentOrderRepository.existsByRazorpayPaymentId(paymentId)) {
-        throw new IllegalArgumentException(
-                "This payment has already been used");
-    }
-
-    Map<String, Object> payment =
-            razorpayClientService.fetchPayment(paymentId);
-
-    if (!orderId.equals(String.valueOf(payment.get("order_id")))) {
-        throw new IllegalArgumentException(
-                "Payment does not match the order");
-    }
-
-    if (!"captured".equals(payment.get("status"))) {
-        throw new IllegalArgumentException(
-                "Payment has not been captured");
-    }
-
-    if (!"INR".equals(payment.get("currency"))) {
-        throw new IllegalArgumentException(
-                "Payment currency does not match INR");
-    }
-
-    Object amountObject = payment.get("amount");
-
-    if (!(amountObject instanceof Number)) {
-        throw new IllegalArgumentException(
-                "Invalid payment amount returned by Razorpay");
-    }
-
-    long expectedAmount = order.getAmount()
-            .multiply(new BigDecimal("100"))
-            .longValueExact();
-
-    long paidAmount = ((Number) amountObject).longValue();
-
-    if (expectedAmount != paidAmount) {
-        throw new IllegalArgumentException(
-                "Payment amount does not match the saved order");
-    }
-
-    if (!Boolean.TRUE.equals(order.getPlan().getActive())) {
-        throw new IllegalArgumentException(
-                "The selected plan is no longer active");
-    }
-
-    Subscription subscription = subscriptionRepository
-            .findByOrganizationId(organizationId)
-            .orElse(null);
-
-    if (subscription == null) {
-        subscription = new Subscription();
-        subscription.setOrganization(organization);
-    }
-
-    LocalDateTime startDate = LocalDateTime.now();
-
-    subscription.setPlan(order.getPlan());
-    subscription.setPrice(order.getAmount());
-    subscription.setStatus(SubscriptionStatus.ACTIVE);
-    subscription.setStartDate(startDate);
-    subscription.setEndDate(
-            calculateEndDate(startDate, order.getPlan()));
-    subscription.setRenewalDate(
-            calculateRenewalDate(startDate, order.getPlan()));
-    subscription.setAutoRenew(false);
-    subscription.setExternalSubscriptionId(paymentId);
-    subscription.setPaymentProvider("RAZORPAY");
-
-    Subscription savedSubscription =
-            subscriptionRepository.save(subscription);
-
-    order.setRazorpayPaymentId(paymentId);
-    order.setStatus(PaymentOrderStatus.PAID);
-    paymentOrderRepository.save(order);
-
-    return mapToResponse(savedSubscription);
-}
 
     // ---------------------------------------------------------
     // DATE CALCULATION

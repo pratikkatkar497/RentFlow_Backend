@@ -210,7 +210,8 @@ public class PaymentServiceImpl
         PaymentType type = payment.getPaymentType();
 
         if (type != PaymentType.RENT
-                && type != PaymentType.SECURITY_DEPOSIT) {
+                && type != PaymentType.SECURITY_DEPOSIT
+                && type != PaymentType.MAINTENANCE)  {
             throw new BadRequestException(
                     "Online payment is not supported for this payment type");
         }
@@ -247,7 +248,8 @@ public class PaymentServiceImpl
         validatePaymentDates(
                 payment.getLease(),
                 payment.getDueDate(),
-                paymentDate);
+                paymentDate,
+                true);
 
         payment.setPaymentDate(paymentDate);
         payment.setPaymentMethod(PaymentMethod.ONLINE);
@@ -414,58 +416,61 @@ public class PaymentServiceImpl
             LocalDate dueDate,
             LocalDate paymentDate) {
 
-        if (lease == null) {
+        validatePaymentDates(
+                lease,
+                dueDate,
+                paymentDate,
+                false);
+    }
 
+    private void validatePaymentDates(
+            Lease lease,
+            LocalDate dueDate,
+            LocalDate paymentDate,
+            boolean allowPaymentAfterLeaseEnd) {
+
+        if (lease == null) {
             throw new ResourceNotFoundException(
                     "Lease not found");
         }
 
         if (dueDate == null) {
-
             throw new BadRequestException(
                     "Due date is required");
         }
 
-        if (paymentDate != null &&
-                paymentDate.isAfter(LocalDate.now())) {
-
+        if (paymentDate != null
+                && paymentDate.isAfter(LocalDate.now())) {
             throw new BadRequestException(
                     "Payment date cannot be in the future");
         }
 
-        if (dueDate.isBefore(
-                lease.getStartDate())) {
-
+        if (dueDate.isBefore(lease.getStartDate())) {
             throw new BadRequestException(
                     "Due date cannot be before lease start date");
         }
 
-        if (lease.getEndDate() != null &&
-                dueDate.isAfter(
-                        lease.getEndDate())) {
-
+        if (lease.getEndDate() != null
+                && dueDate.isAfter(lease.getEndDate())) {
             throw new BadRequestException(
                     "Due date cannot be after lease end date");
         }
 
-        if (paymentDate != null &&
-                paymentDate.isBefore(
-                        lease.getStartDate())) {
-
+        if (paymentDate != null
+                && paymentDate.isBefore(lease.getStartDate())) {
             throw new BadRequestException(
                     "Payment date cannot be before lease start date");
         }
 
-        if (paymentDate != null &&
-                lease.getEndDate() != null &&
-                paymentDate.isAfter(
-                        lease.getEndDate())) {
+        if (!allowPaymentAfterLeaseEnd
+                && paymentDate != null
+                && lease.getEndDate() != null
+                && paymentDate.isAfter(lease.getEndDate())) {
 
             throw new BadRequestException(
                     "Payment date cannot be after lease end date");
         }
     }
-
     // =========================================================
     // TRANSACTION REFERENCE
     // =========================================================
@@ -1202,33 +1207,46 @@ public class PaymentServiceImpl
     // PAYMENT RECEIVED NOTIFICATION
     // =========================================================
 
-	private void notifyPaymentReceived(Payment payment) {
-	    if (payment == null || payment.getId() == null) {
-	        return;
-	    }
 
-	    Tenant tenant = payment.getLease().getTenant();
-	    User tenantUser = getTenantUser(tenant);
-	    Property property = getLeaseProperty(payment.getLease());
+private void notifyPaymentReceived(Payment payment) {
 
-	    String title = "Payment Received";
+    if (payment == null || payment.getId() == null) {
+        return;
+    }
 
-	    String message = "Your payment of ₹"
-	            + payment.getAmount()
-	            + " for "
-	            + property.getPropertyName()
-	            + " has been marked as paid.";
-	    notificationOutboxService.enqueue(
-	            "PAYMENT_RECEIVED:" + payment.getId(),
-	            tenantUser.getId(),
-	            NotificationType.PAYMENT_RECEIVED,
-	            "Payment Received",
-	            "Your payment of ₹" + payment.getAmount()
-	                    + " for " + property.getPropertyName()
-	                    + " has been marked as paid."
-	    );
-	    
-	}
+    Tenant tenant = payment.getLease().getTenant();
+
+    User tenantUser = getTenantUser(tenant);
+
+    Property property = getLeaseProperty(payment.getLease());
+
+    String paymentLabel;
+
+    if (payment.getPaymentType() == PaymentType.MAINTENANCE) {
+        paymentLabel = "maintenance";
+    } else if (payment.getPaymentType() == PaymentType.SECURITY_DEPOSIT) {
+        paymentLabel = "security deposit";
+    } else {
+        paymentLabel = "rent";
+    }
+
+    String message =
+            "Your " + paymentLabel
+                    + " payment of ₹"
+                    + payment.getAmount()
+                    + " for "
+                    + property.getPropertyName()
+                    + " has been marked as paid.";
+
+    notificationOutboxService.enqueue(
+            "PAYMENT_RECEIVED:" + payment.getId(),
+            tenantUser.getId(),
+            NotificationType.PAYMENT_RECEIVED,
+            "Payment Received",
+            message
+    );
+}
+
 	
 	@Override
 	@Transactional
@@ -1359,8 +1377,16 @@ public class PaymentServiceImpl
 
             String title = "Payment Overdue";
 
+            String paymentLabel =
+                    payment.getPaymentType() == PaymentType.MAINTENANCE
+                            ? "maintenance"
+                            : payment.getPaymentType() == PaymentType.SECURITY_DEPOSIT
+                                    ? "security deposit"
+                                    : "rent";
+
             String message =
-                    "Your rent payment of ₹"
+                    "Your " + paymentLabel
+                            + " payment of ₹"
                             + payment.getAmount()
                             + " was due on "
                             + payment.getDueDate()
@@ -1485,12 +1511,21 @@ public class PaymentServiceImpl
 
         String title = "Payment Due";
 
-        String message = "Your rent payment of ₹"
-                + payment.getAmount()
-                + " is due on "
-                + payment.getDueDate()
-                + " for property "
-                + property.getPropertyName();
+        String paymentLabel =
+                payment.getPaymentType() == PaymentType.MAINTENANCE
+                        ? "maintenance"
+                        : payment.getPaymentType() == PaymentType.SECURITY_DEPOSIT
+                                ? "security deposit"
+                                : "rent";
+
+        String message =
+                "Your " + paymentLabel
+                        + " payment of ₹"
+                        + payment.getAmount()
+                        + " is due on "
+                        + payment.getDueDate()
+                        + " for property "
+                        + property.getPropertyName();
 
         notificationOutboxService.enqueue(
                 "PAYMENT_DUE:" + payment.getId(),
@@ -1504,11 +1539,14 @@ public class PaymentServiceImpl
     // GENERATE MONTHLY PAYMENTS
     // =========================================================
 
+
     @Override
     @Scheduled(cron = "0 0 1 * * *")
     public void generateMonthlyPayments() {
 
         LocalDate today = LocalDate.now();
+
+        YearMonth currentMonth = YearMonth.from(today);
 
         List<Lease> activeLeases =
                 leaseRepository.findByStatus(LeaseStatus.ACTIVE);
@@ -1517,61 +1555,154 @@ public class PaymentServiceImpl
 
             LocalDate leaseStartDate = lease.getStartDate();
 
-            if (leaseStartDate == null || today.isBefore(leaseStartDate)) {
+            if (leaseStartDate == null
+                    || today.isBefore(leaseStartDate)) {
                 continue;
             }
 
-            // Calculate the due date from the original lease start day.
-            // Example: a lease starting on the 31st is due on the
-            // last valid day of shorter months.
-            YearMonth currentMonth = YearMonth.from(today);
+            if (lease.getTenant() == null
+                    || lease.getUnit() == null) {
 
-            int billingDay = Math.min(
-                    leaseStartDate.getDayOfMonth(),
-                    currentMonth.lengthOfMonth());
+                log.warn(
+                        "Skipping automatic payment generation. "
+                                + "Tenant or unit missing for lease ID: {}",
+                        lease.getId()
+                );
 
-            LocalDate billingDate = currentMonth.atDay(billingDay);
-
-            // Do not create a payment due after the lease ends.
-            if (lease.getEndDate() != null
-                    && billingDate.isAfter(lease.getEndDate())) {
                 continue;
             }
 
-            // Fast duplicate check. The database unique constraint
-            // remains the final protection against concurrent inserts.
-            if (paymentRepository
-                    .existsByLeaseAndDueDateAndPaymentType(
+            Unit unit = lease.getUnit();
+
+            /*
+             * First billing month is the month AFTER
+             * the lease start month.
+             *
+             * Example:
+             * Lease starts: 15 December
+             * First payment: 15 January
+             */
+            YearMonth firstBillingMonth =
+                    YearMonth.from(leaseStartDate).plusMonths(1);
+
+            for (YearMonth billingMonth = firstBillingMonth;
+                    !billingMonth.isAfter(currentMonth);
+                    billingMonth = billingMonth.plusMonths(1)) {
+
+                /*
+                 * Preserve the lease start day.
+                 *
+                 * 31 January -> 28 February
+                 * 31 January -> 29 February in a leap year
+                 */
+                int billingDay = Math.min(
+                        leaseStartDate.getDayOfMonth(),
+                        billingMonth.lengthOfMonth()
+                );
+
+                LocalDate billingDate =
+                        billingMonth.atDay(billingDay);
+
+                if (lease.getEndDate() != null
+                        && billingDate.isAfter(lease.getEndDate())) {
+                    break;
+                }
+
+                // Generate monthly rent independently.
+                BigDecimal monthlyRent = lease.getMonthlyRent();
+
+                if (monthlyRent != null
+                        && monthlyRent.signum() > 0) {
+
+                    generateRecurringPayment(
                             lease,
                             billingDate,
-                            PaymentType.RENT)) {
-                continue;
-            }
+                            PaymentType.RENT,
+                            monthlyRent
+                    );
 
-            Payment payment = new Payment();
+                } else {
 
-            payment.setLease(lease);
-            payment.setAmount(lease.getMonthlyRent());
-            payment.setDueDate(billingDate);
-            payment.setPaymentDate(null);
-            payment.setPaymentMethod(null);
-            payment.setTransactionReference(null);
-            payment.setStatus(PaymentStatus.PENDING);
-            payment.setPaymentType(PaymentType.RENT);
+                    log.warn(
+                            "Invalid monthly rent for lease ID: {}",
+                            lease.getId()
+                    );
+                }
 
-            try {
+                // Generate monthly maintenance independently.
+                BigDecimal maintenanceCharge =
+                        unit.getMaintenanceCharge();
 
-            	paymentCreationPersistenceService
-                .saveGeneratedPayment(payment);
+                if (maintenanceCharge != null
+                        && maintenanceCharge.signum() > 0) {
 
-            } catch (DataIntegrityViolationException ex) {
-
-                // Another scheduler instance may have inserted this
-                // lease + due-date combination first. Skip the duplicate
-                // and continue processing the remaining leases.
+                    generateRecurringPayment(
+                            lease,
+                            billingDate,
+                            PaymentType.MAINTENANCE,
+                            maintenanceCharge
+                    );
+                }
             }
         }
     }
+    
+    private void generateRecurringPayment(
+            Lease lease,
+            LocalDate billingDate,
+            PaymentType paymentType,
+            BigDecimal amount) {
+
+        if (paymentRepository
+                .existsByLeaseAndDueDateAndPaymentType(
+                        lease,
+                        billingDate,
+                        paymentType)) {
+
+            return;
+        }
+
+        Payment payment = new Payment();
+
+        payment.setLease(lease);
+        payment.setAmount(amount);
+        payment.setDueDate(billingDate);
+        payment.setPaymentDate(null);
+        payment.setPaymentMethod(null);
+        payment.setTransactionReference(null);
+        payment.setStatus(PaymentStatus.PENDING);
+        payment.setPaymentType(paymentType);
+
+        try {
+
+            paymentCreationPersistenceService
+                    .saveGeneratedPayment(payment);
+
+            log.info(
+                    "Automatic {} payment generated. "
+                            + "Lease ID: {}, Amount: {}, Due date: {}",
+                    paymentType,
+                    lease.getId(),
+                    amount,
+                    billingDate
+            );
+
+        } catch (DataIntegrityViolationException ex) {
+
+            /*
+             * The database unique constraint protects against
+             * duplicate payments created by concurrent schedulers.
+             */
+            log.debug(
+                    "Payment already exists. Lease ID: {}, "
+                            + "Type: {}, Due date: {}",
+                    lease.getId(),
+                    paymentType,
+                    billingDate
+            );
+        }
+    }
+
     // =========================================================
     // GET PAYMENTS BY STATUS
     // =========================================================

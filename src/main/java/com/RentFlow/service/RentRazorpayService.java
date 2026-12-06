@@ -1,3 +1,4 @@
+
 package com.RentFlow.service;
 
 import java.math.BigDecimal;
@@ -93,10 +94,15 @@ public class RentRazorpayService {
 
         orderRepository.save(order);
 
-        String description = payment.getPaymentType()
-                == PaymentType.SECURITY_DEPOSIT
-                ? "Security deposit payment #" + payment.getId()
-                : "Rent payment #" + payment.getId();
+        String description;
+
+        if (payment.getPaymentType() == PaymentType.SECURITY_DEPOSIT) {
+            description = "Security deposit payment #" + payment.getId();
+        } else if (payment.getPaymentType() == PaymentType.MAINTENANCE) {
+            description = "Maintenance payment #" + payment.getId();
+        } else {
+            description = "Rent payment #" + payment.getId();
+        }
 
         return new RentRazorpayOrderResponseDTO(
                 razorpayClientService.getKeyId(),
@@ -222,10 +228,12 @@ public class RentRazorpayService {
     }
 
     private void validatePayableType(Payment payment) {
+
         PaymentType type = payment.getPaymentType();
 
         if (type != PaymentType.RENT
-                && type != PaymentType.SECURITY_DEPOSIT) {
+                && type != PaymentType.SECURITY_DEPOSIT
+                && type != PaymentType.MAINTENANCE) {
             throw new BadRequestException(
                     "Online payment is not supported for this payment type");
         }

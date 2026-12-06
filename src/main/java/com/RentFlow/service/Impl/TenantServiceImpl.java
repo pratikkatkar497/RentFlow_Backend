@@ -111,6 +111,22 @@ public class TenantServiceImpl implements TenantService {
 	}
 
 	// =========================================================
+	// GET CURRENT ORGANIZATION ID
+	// =========================================================
+
+	private Long getCurrentOrganizationId(User currentUser) {
+
+	    if (currentUser.getOrganization() == null
+	            || currentUser.getOrganization().getId() == null) {
+
+	        throw new BadRequestException(
+	                "User is not associated with an organization");
+	    }
+
+	    return currentUser.getOrganization().getId();
+	}
+	
+	// =========================================================
 	// CREATE TENANT
 	// =========================================================
 
@@ -488,77 +504,54 @@ public class TenantServiceImpl implements TenantService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public PageResponseDTO<TenantResponseDTO> getAllTenants(int page, int size, String sortBy, String direction,
-			TenantStatus status) {
+	public PageResponseDTO<TenantResponseDTO> getAllTenants(
+	        int page,
+	        int size,
+	        String sortBy,
+	        String direction,
+	        TenantStatus status) {
 
-		User currentUser = getCurrentUser();
+	    User currentUser = getCurrentUser();
 
-		// -----------------------------------------------------
-		// Pagination Validation
-		// -----------------------------------------------------
+	    Long organizationId =
+	            getCurrentOrganizationId(currentUser);
 
-		if (page < 0) {
+	    if (page < 0) {
+	        throw new BadRequestException(
+	                "Page number cannot be negative");
+	    }
 
-			throw new BadRequestException("Page number cannot be negative");
-		}
+	    if (size <= 0) {
+	        throw new BadRequestException(
+	                "Page size must be greater than zero");
+	    }
 
-		if (size <= 0) {
+	    if (size > 100) {
+	        throw new BadRequestException(
+	                "Page size cannot be greater than 100");
+	    }
 
-			throw new BadRequestException("Page size must be greater than zero");
-		}
+	    if (sortBy == null || sortBy.trim().isEmpty()) {
+	        sortBy = "id";
+	    }
 
-		if (size > 100) {
+	    Sort sort = "desc".equalsIgnoreCase(direction)
+	            ? Sort.by(sortBy).descending()
+	            : Sort.by(sortBy).ascending();
 
-			throw new BadRequestException("Page size cannot be greater than 100");
-		}
+	    Pageable pageable =
+	            PageRequest.of(page, size, sort);
 
-		// -----------------------------------------------------
-		// Sorting
-		// -----------------------------------------------------
+	    Page<Tenant> tenantPage =
+	            tenantRepository.findAllByOrganizationAndOwnershipStatus(
+	                    organizationId,
+	                    UnitOwnershipStatus.ACTIVE,
+	                    status,
+	                    pageable
+	            );
 
-		if (sortBy == null || sortBy.trim().isEmpty()) {
-
-			sortBy = "id";
-		}
-
-		Sort sort;
-
-		if ("desc".equalsIgnoreCase(direction)) {
-
-			sort = Sort.by(sortBy).descending();
-
-		} else {
-
-			sort = Sort.by(sortBy).ascending();
-		}
-
-		Pageable pageable = PageRequest.of(page, size, sort);
-
-		// -----------------------------------------------------
-		// Owner-scoped Tenant Query
-		// -----------------------------------------------------
-		//
-		// Kept for compatibility with the current repository.
-		//
-		// Full tenant organization/unit-owner query migration
-		// can be done after the remaining tenant repository and
-		// specification changes are completed.
-		// -----------------------------------------------------
-
-		Page<Tenant> tenantPage;
-
-		if (status != null) {
-
-			tenantPage = tenantRepository.findByPropertyOwnerAndStatus(currentUser, status, pageable);
-
-		} else {
-
-			tenantPage = tenantRepository.findByPropertyOwner(currentUser, pageable);
-		}
-
-		return convertToPageResponse(tenantPage);
+	    return convertToPageResponse(tenantPage);
 	}
-
 	// =========================================================
 	// Get Tenant By ID
 	// =========================================================
@@ -567,14 +560,23 @@ public class TenantServiceImpl implements TenantService {
 	@Transactional(readOnly = true)
 	public TenantResponseDTO getTenantById(Long tenantId) {
 
-		User currentUser = getCurrentUser();
+	    User currentUser = getCurrentUser();
 
-		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
-				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+	    Long organizationId =
+	            getCurrentOrganizationId(currentUser);
 
-		return convertToResponse(tenant);
+	    Tenant tenant = tenantRepository
+	            .findByIdAndOrganizationAndOwnershipStatus(
+	                    tenantId,
+	                    organizationId,
+	                    UnitOwnershipStatus.ACTIVE
+	            )
+	            .orElseThrow(() ->
+	                    new ResourceNotFoundException(
+	                            "Tenant not found"));
+
+	    return convertToResponse(tenant);
 	}
-
 	// =========================================================
 	// Update Tenant
 	// =========================================================
@@ -585,12 +587,19 @@ public class TenantServiceImpl implements TenantService {
 	        Long tenantId,
 	        UpdateTenantRequestDTO request) {
 
-	    User currentUser = getCurrentUser();
+		User currentUser = getCurrentUser();
 
-	    Tenant tenant = tenantRepository
-	            .findByIdAndPropertyOwner(tenantId, currentUser)
-	            .orElseThrow(() ->
-	                    new ResourceNotFoundException("Tenant not found"));
+		Long organizationId =
+		        getCurrentOrganizationId(currentUser);
+
+		Tenant tenant = tenantRepository
+		        .findByIdAndOrganizationAndOwnershipStatus(
+		                tenantId,
+		                organizationId,
+		                UnitOwnershipStatus.ACTIVE
+		        )
+		        .orElseThrow(() ->
+		                new ResourceNotFoundException("Tenant not found"));
 
 	    // -----------------------------------------------------
 	    // Validate email uniqueness
@@ -799,10 +808,22 @@ public class TenantServiceImpl implements TenantService {
 	@Override
 	public void deactivateTenant(Long tenantId) {
 
-		User currentUser = getCurrentUser();
+	    User currentUser = getCurrentUser();
 
-		Tenant tenant = tenantRepository.findByIdAndPropertyOwner(tenantId, currentUser)
-				.orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+	    Long organizationId =
+	            getCurrentOrganizationId(currentUser);
+
+	    Tenant tenant = tenantRepository
+	            .findByIdAndOrganizationAndOwnershipStatus(
+	                    tenantId,
+	                    organizationId,
+	                    UnitOwnershipStatus.ACTIVE
+	            )
+	            .orElseThrow(() ->
+	                    new ResourceNotFoundException("Tenant not found"));
+
+	    // Keep the existing active lease check,
+	    // tenant deactivation and login disabling logic.
 
 		// -----------------------------------------------------
 		// Active Lease Check
@@ -995,59 +1016,56 @@ public class TenantServiceImpl implements TenantService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public PageResponseDTO<TenantResponseDTO> filterTenants(TenantFilterRequestDTO request, int page, int size,
-			String sortBy, String direction) {
+	public PageResponseDTO<TenantResponseDTO> filterTenants(
+	        TenantFilterRequestDTO request,
+	        int page,
+	        int size,
+	        String sortBy,
+	        String direction) {
 
-		User currentUser = getCurrentUser();
+	    User currentUser = getCurrentUser();
 
-		// -----------------------------------------------------
-		// Pagination Validation
-		// -----------------------------------------------------
+	    Long organizationId =
+	            getCurrentOrganizationId(currentUser);
 
-		if (page < 0) {
+	    if (page < 0) {
+	        throw new BadRequestException(
+	                "Page number cannot be negative");
+	    }
 
-			throw new BadRequestException("Page number cannot be negative");
-		}
+	    if (size <= 0) {
+	        throw new BadRequestException(
+	                "Page size must be greater than zero");
+	    }
 
-		if (size <= 0) {
+	    if (size > 100) {
+	        throw new BadRequestException(
+	                "Page size cannot be greater than 100");
+	    }
 
-			throw new BadRequestException("Page size must be greater than zero");
-		}
+	    if (sortBy == null || sortBy.trim().isEmpty()) {
+	        sortBy = "id";
+	    }
 
-		if (size > 100) {
+	    Sort sort = "desc".equalsIgnoreCase(direction)
+	            ? Sort.by(sortBy).descending()
+	            : Sort.by(sortBy).ascending();
 
-			throw new BadRequestException("Page size cannot be greater than 100");
-		}
+	    Pageable pageable =
+	            PageRequest.of(page, size, sort);
 
-		// -----------------------------------------------------
-		// Sorting
-		// -----------------------------------------------------
+	    Page<Tenant> tenantPage =
+	            tenantRepository.findAll(
+	                    TenantSpecification.filterTenants(
+	                            organizationId,
+	                            request.getSearch(),
+	                            request.getStatus(),
+	                            request.getOccupation(),
+	                            request.getCompanyName()
+	                    ),
+	                    pageable
+	            );
 
-		if (sortBy == null || sortBy.trim().isEmpty()) {
-
-			sortBy = "id";
-		}
-
-		Sort sort;
-
-		if ("desc".equalsIgnoreCase(direction)) {
-
-			sort = Sort.by(sortBy).descending();
-
-		} else {
-
-			sort = Sort.by(sortBy).ascending();
-		}
-
-		Pageable pageable = PageRequest.of(page, size, sort);
-
-		// -----------------------------------------------------
-		// Dynamic Filtering
-		// -----------------------------------------------------
-
-		Page<Tenant> tenantPage = tenantRepository.findAll(TenantSpecification.filterTenants(currentUser,
-				request.getSearch(), request.getStatus(), request.getOccupation(), request.getCompanyName()), pageable);
-
-		return convertToPageResponse(tenantPage);
+	    return convertToPageResponse(tenantPage);
 	}
 }
