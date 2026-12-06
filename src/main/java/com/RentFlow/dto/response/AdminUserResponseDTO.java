@@ -25,6 +25,16 @@ public class AdminUserResponseDTO {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+    
+    private String planName;
+
+    public String getPlanName() {
+        return planName;
+    }
+
+    public void setPlanName(String planName) {
+        this.planName = planName;
+    }
 
     public AdminUserResponseDTO() {
     }

@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import javax.persistence.LockModeType;
-
+import com.RentFlow.enums.PaymentType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,6 +23,17 @@ import com.RentFlow.enums.PaymentStatus;
 public interface PaymentRepository
         extends JpaRepository<Payment, Long>,
                 JpaSpecificationExecutor<Payment> {
+	
+	boolean existsByLeaseAndDueDateAndPaymentType(
+	        Lease lease,
+	        LocalDate dueDate,
+	        PaymentType paymentType);
+	
+	boolean existsByLeaseAndDueDateAndPaymentTypeAndIdNot(
+	        Lease lease,
+	        LocalDate dueDate,
+	        PaymentType paymentType,
+	        Long id);
 	
 	List<Payment> findByLease_Unit_Property_Owner(
 	        User owner);
@@ -100,7 +111,21 @@ public interface PaymentRepository
 
     long countByLeaseTenant(
             Tenant tenant);
+    List<Payment> findByLease_Unit_Property_OwnerAndDueDateBetween(
+            User owner,
+            LocalDate startDate,
+            LocalDate endDate);
+    boolean existsByLeaseAndPaymentType(
+            Lease lease,
+            PaymentType paymentType);
 
+    List<Payment> findByLease_Unit_Owner(User owner);
+    
+    List<Payment> findByLease_Unit_OwnerAndDueDateBetween(
+            User owner, LocalDate startDate, LocalDate endDate);
+
+    List<Payment> findByLease_Unit_OwnerAndPaymentDateBetween(
+            User owner, LocalDate startDate, LocalDate endDate);
     /*
      * =========================================================
      * CONCURRENCY PROTECTION

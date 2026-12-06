@@ -36,6 +36,7 @@ import com.RentFlow.repository.projection.PropertyUnitSummaryProjection;
 import com.RentFlow.service.PropertyService;
 import com.RentFlow.service.SubscriptionLimitService;
 import com.RentFlow.specification.PropertySpecification;
+import com.RentFlow.util.PropertyAddressNormalizer;
 
 @Service
 public class PropertyServiceImpl
@@ -207,27 +208,17 @@ public class PropertyServiceImpl
     // PHYSICAL IDENTITY
     // =========================================================
 
-    private String buildPhysicalIdentityKey(
-            Property property) {
 
-        return normalizeValue(
-                    property.getAddressLine1())
-                + "|"
-                + normalizeValue(
-                    property.getAddressLine2())
-                + "|"
-                + normalizeValue(
-                    property.getCity())
-                + "|"
-                + normalizeValue(
-                    property.getState())
-                + "|"
-                + normalizeValue(
-                    property.getCountry())
-                + "|"
-                + normalizeValue(
-                    property.getPostalCode());
-    }
+private String buildPhysicalIdentityKey(Property property) {
+    return PropertyAddressNormalizer.buildKey(
+            property.getAddressLine1(),
+            property.getAddressLine2(),
+            property.getCity(),
+            property.getState(),
+            property.getCountry(),
+            property.getPostalCode()
+    );
+}
 
     // =========================================================
     // PROPERTY ACCESS
@@ -409,35 +400,89 @@ public class PropertyServiceImpl
         // completely different property.
         // =========================================================
 
-        String physicalIdentityKey =
-                buildPhysicalIdentityKey(
-                        property);
 
-        if (physicalIdentityKey.length() > 500) {
+String physicalIdentityKey =
+        buildPhysicalIdentityKey(property);
 
-            throw new BadRequestException(
-                    "Property address is too long");
-        }
+if (physicalIdentityKey.length() > 500) {
+    throw new BadRequestException(
+            "Property address is too long");
+}
 
-        // =========================================================
-        // 8. APPLICATION-LEVEL DUPLICATE CHECK
-        //
-        // Only inside the current organization.
-        // =========================================================
+// Compare against existing address fields, not legacy stored keys.
+List<Property> existingProperties =
+        propertyRepository.findAll();
 
-        if (propertyRepository
-                .existsByOrganizationIdAndPhysicalIdentityKey(
-                        organizationId,
-                        physicalIdentityKey)) {
+for (Property existingProperty : existingProperties) {
 
+    String existingKey =
+            buildPhysicalIdentityKey(existingProperty);
+
+    if (physicalIdentityKey.equals(existingKey)) {
+
+        Long existingOrganizationId =
+                existingProperty.getOrganization() != null
+                        ? existingProperty.getOrganization().getId()
+                        : null;
+
+        if (organizationId.equals(existingOrganizationId)) {
             throw new DuplicateResourceException(
                     "A property with the same physical address "
-                    + "already exists in your organization");
+                    + "already exists in your organization.");
         }
 
-        property.setPhysicalIdentityKey(
-                physicalIdentityKey);
+        throw new DuplicateResourceException(
+                "This physical property is already registered "
+                + "by another organization. Request access "
+                + "instead of creating a duplicate.");
+    }
+}
 
+property.setPhysicalIdentityKey(physicalIdentityKey);
+
+     // =========================================================
+     // 8. APPLICATION-LEVEL DUPLICATE CHECK
+     // =========================================================
+
+     // First, check duplicates inside the current organization.
+     if (propertyRepository
+             .existsByOrganizationIdAndPhysicalIdentityKey(
+                     organizationId,
+                     physicalIdentityKey)) {
+
+         throw new DuplicateResourceException(
+                 "A property with the same physical address "
+                 + "already exists in your organization");
+     }
+
+     // Next, check for a matching physical property
+     // registered by another organization.
+     List<Property> matchingProperties =
+             propertyRepository.findByPhysicalIdentityKey(
+                     physicalIdentityKey);
+
+     boolean existsInAnotherOrganization =
+             matchingProperties.stream()
+                     .anyMatch(existingProperty ->
+                             existingProperty.getOrganization() != null
+                             && !organizationId.equals(
+                                     existingProperty
+                                             .getOrganization()
+                                             .getId()));
+
+     if (existsInAnotherOrganization) {
+         throw new DuplicateResourceException(
+                 "A property with this physical address may "
+                 + "already be registered by another organization. "
+                 + "Please review the matching property and request "
+                 + "access instead of creating a duplicate.");
+     }
+
+     // Continue with the existing code.
+     property.setPhysicalIdentityKey(
+             physicalIdentityKey);
+     
+     
         // =========================================================
         // 9. SAVE PROPERTY
         // =========================================================
@@ -726,41 +771,55 @@ public class PropertyServiceImpl
                     "Property address is too long");
         }
 
+
         // =========================================================
         // 6. CHECK DUPLICATE PHYSICAL PROPERTY
-        //
-        // Only within the current organization.
+        // Search across all organizations.
+        // Exclude the property currently being updated.
         // =========================================================
 
         Long organizationId =
-                getCurrentOrganization(
-                        currentUser)
-                        .getId();
+                getCurrentOrganization(currentUser).getId();
 
-        Property existingProperty =
-                propertyRepository
-                        .findByOrganizationIdAndPhysicalIdentityKey(
-                                organizationId,
-                                physicalIdentityKey)
-                        .orElse(null);
+        List<Property> matchingProperties =
+                propertyRepository.findByPhysicalIdentityKey(
+                        physicalIdentityKey);
 
-        // The existing record itself is allowed.
-        if (existingProperty != null &&
-                !existingProperty
-                        .getId()
-                        .equals(property.getId())) {
+        for (Property existingProperty : matchingProperties) {
+
+            // Allow updating the same property.
+            if (existingProperty.getId().equals(property.getId())) {
+                continue;
+            }
+
+            Organization existingOrganization =
+                    existingProperty.getOrganization();
+
+            if (existingOrganization == null) {
+                continue;
+            }
+
+            Long existingOrganizationId =
+                    existingOrganization.getId();
+
+            if (organizationId.equals(existingOrganizationId)) {
+                throw new DuplicateResourceException(
+                        "A property with the same physical address "
+                        + "already exists in your organization");
+            }
 
             throw new DuplicateResourceException(
-                    "A property with the same physical address "
-                    + "already exists in your organization");
+                    "A property with this physical address may "
+                    + "already be registered by another organization. "
+                    + "Please review the matching property and request "
+                    + "access instead of creating a duplicate.");
         }
 
-        // =========================================================
-        // 7. SERVER-CONTROLLED PHYSICAL IDENTITY
-        // =========================================================
 
-        property.setPhysicalIdentityKey(
-                physicalIdentityKey);
+
+     // 7. SERVER-CONTROLLED PHYSICAL IDENTITY
+
+        property.setPhysicalIdentityKey(physicalIdentityKey);
 
         // =========================================================
         // 8. SAVE

@@ -4,7 +4,8 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import com.RentFlow.entity.Organization;
 import com.RentFlow.entity.Unit;
 import com.RentFlow.entity.UnitOwnership;
@@ -13,6 +14,16 @@ import com.RentFlow.enums.UnitOwnershipStatus;
 
 public interface UnitOwnershipRepository
         extends JpaRepository<UnitOwnership, Long> {
+	
+	@Query("""
+		    SELECT COUNT(DISTINCT ownership.unit.id)
+		    FROM UnitOwnership ownership
+		    WHERE ownership.organization.id = :organizationId
+		      AND ownership.status = :status
+		    """)
+		long countDistinctUnitsByOrganizationIdAndStatus(
+		        @Param("organizationId") Long organizationId,
+		        @Param("status") UnitOwnershipStatus status);
 
     // =========================================================
     // Find active ownership of a unit

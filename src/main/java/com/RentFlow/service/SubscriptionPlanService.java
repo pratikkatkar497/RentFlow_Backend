@@ -1,3 +1,4 @@
+
 package com.RentFlow.service;
 
 import java.util.List;
@@ -10,8 +11,7 @@ public interface SubscriptionPlanService {
     SubscriptionPlanResponseDTO createPlan(
             SubscriptionPlanRequestDTO request);
 
-    SubscriptionPlanResponseDTO getPlanById(
-            Long id);
+    SubscriptionPlanResponseDTO getPlanById(Long id);
 
     List<SubscriptionPlanResponseDTO> getAllActivePlans();
 
@@ -22,4 +22,8 @@ public interface SubscriptionPlanService {
             SubscriptionPlanRequestDTO request);
 
     void deactivatePlan(Long id);
+
+    void reactivatePlan(Long id);
+
+    void deletePlan(Long id);
 }

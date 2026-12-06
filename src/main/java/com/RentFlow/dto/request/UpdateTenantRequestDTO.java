@@ -11,25 +11,16 @@ import javax.validation.constraints.Size;
 public class UpdateTenantRequestDTO {
 
     @NotBlank(message = "First name is required")
-    @Size(
-        max = 50,
-        message = "First name cannot exceed 50 characters"
-    )
+    @Size(max = 50, message = "First name cannot exceed 50 characters")
     private String firstName;
 
     @NotBlank(message = "Last name is required")
-    @Size(
-        max = 50,
-        message = "Last name cannot exceed 50 characters"
-    )
+    @Size(max = 50, message = "Last name cannot exceed 50 characters")
     private String lastName;
 
     @NotBlank(message = "Email is required")
     @Email(message = "Invalid email")
-    @Size(
-        max = 100,
-        message = "Email cannot exceed 100 characters"
-    )
+    @Size(max = 100, message = "Email cannot exceed 100 characters")
     private String email;
 
     @NotBlank(message = "Phone number is required")
@@ -39,22 +30,13 @@ public class UpdateTenantRequestDTO {
     )
     private String phone;
 
-    @Size(
-        max = 20,
-        message = "Gender cannot exceed 20 characters"
-    )
+    @Size(max = 20, message = "Gender cannot exceed 20 characters")
     private String gender;
 
-    @Size(
-        max = 100,
-        message = "Occupation cannot exceed 100 characters"
-    )
+    @Size(max = 100, message = "Occupation cannot exceed 100 characters")
     private String occupation;
 
-    @Size(
-        max = 150,
-        message = "Company name cannot exceed 150 characters"
-    )
+    @Size(max = 150, message = "Company name cannot exceed 150 characters")
     private String companyName;
 
     @Pattern(
@@ -63,10 +45,7 @@ public class UpdateTenantRequestDTO {
     )
     private String aadhaarNumber;
 
-    @Size(
-        max = 500,
-        message = "Permanent address cannot exceed 500 characters"
-    )
+    @Size(max = 500, message = "Permanent address cannot exceed 500 characters")
     private String permanentAddress;
 
     @Pattern(
@@ -77,6 +56,9 @@ public class UpdateTenantRequestDTO {
 
     @NotNull(message = "Move in date is required")
     private LocalDate moveInDate;
+
+    @NotNull(message = "Unit is required")
+    private Long unitId;
 
     public UpdateTenantRequestDTO() {
     }
@@ -168,5 +150,12 @@ public class UpdateTenantRequestDTO {
     public void setMoveInDate(LocalDate moveInDate) {
         this.moveInDate = moveInDate;
     }
-}
 
+    public Long getUnitId() {
+        return unitId;
+    }
+
+    public void setUnitId(Long unitId) {
+        this.unitId = unitId;
+    }
+}

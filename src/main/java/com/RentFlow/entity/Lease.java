@@ -1,3 +1,4 @@
+
 package com.RentFlow.entity;
 
 import java.math.BigDecimal;
@@ -19,19 +20,22 @@ import com.RentFlow.enums.LeaseStatus;
 public class Lease extends BaseEntity {
 
     /*
-     * The Unit is the actual rentable asset.
-     *
-     * Property represents the building.
-     * Unit represents an individual flat inside that building.
-     *
-     * A lease must therefore belong to a Unit.
+     * Property/building associated with the lease.
+     * This maps the existing required property_id column.
+     */
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "property_id", nullable = false)
+    private Property property;
+
+    /*
+     * Individual rentable unit.
      */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "unit_id", nullable = false)
     private Unit unit;
 
     /*
-     * Tenant who occupies the unit under this lease.
+     * Tenant occupying the unit.
      */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "tenant_id", nullable = false)
@@ -53,18 +57,16 @@ public class Lease extends BaseEntity {
     @Column(nullable = false, length = 30)
     private LeaseStatus status;
 
-
-    // =========================================================
-    // Constructors
-    // =========================================================
-
     public Lease() {
     }
 
+    public Property getProperty() {
+        return property;
+    }
 
-    // =========================================================
-    // Getters and Setters
-    // =========================================================
+    public void setProperty(Property property) {
+        this.property = property;
+    }
 
     public Unit getUnit() {
         return unit;

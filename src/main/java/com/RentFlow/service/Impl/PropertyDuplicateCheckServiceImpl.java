@@ -21,6 +21,7 @@ import com.RentFlow.exception.ResourceNotFoundException;
 import com.RentFlow.repository.PropertyRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.PropertyDuplicateCheckService;
+import com.RentFlow.util.PropertyAddressNormalizer;
 
 @Service
 public class PropertyDuplicateCheckServiceImpl
@@ -96,9 +97,18 @@ public class PropertyDuplicateCheckServiceImpl
         // -----------------------------------------------------
 
         List<Property> candidates =
-                propertyRepository
-                        .findByPhysicalIdentityKey(
-                                physicalIdentityKey);
+                propertyRepository.findAll()
+                        .stream()
+                        .filter(property ->
+                                physicalIdentityKey.equals(
+                                        PropertyAddressNormalizer.buildKey(
+                                                property.getAddressLine1(),
+                                                property.getAddressLine2(),
+                                                property.getCity(),
+                                                property.getState(),
+                                                property.getCountry(),
+                                                property.getPostalCode())))
+                        .collect(Collectors.toList());
 
         // -----------------------------------------------------
         // 6. BUILD RESPONSE
@@ -244,26 +254,15 @@ public class PropertyDuplicateCheckServiceImpl
     // Property name is intentionally NOT included.
     // =========================================================
 
-    private String buildPhysicalIdentityKey(
-            PropertyRequestDTO request) {
-
-        return normalizeValue(
-                    request.getAddressLine1())
-                + "|"
-                + normalizeValue(
-                    request.getAddressLine2())
-                + "|"
-                + normalizeValue(
-                    request.getCity())
-                + "|"
-                + normalizeValue(
-                    request.getState())
-                + "|"
-                + normalizeValue(
-                    request.getCountry())
-                + "|"
-                + normalizeValue(
-                    request.getPostalCode());
+    private String buildPhysicalIdentityKey(PropertyRequestDTO request) {
+        return PropertyAddressNormalizer.buildKey(
+                request.getAddressLine1(),
+                request.getAddressLine2(),
+                request.getCity(),
+                request.getState(),
+                request.getCountry(),
+                request.getPostalCode()
+        );
     }
 
     // =========================================================

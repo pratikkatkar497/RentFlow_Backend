@@ -92,4 +92,13 @@ public interface LeaseRepository
     findFirstByTenantAndStatusOrderByEndDateDesc(
             Tenant tenant,
             LeaseStatus status);
+    
+    List<Lease> findByUnit_Property_OwnerAndStartDateBetween(
+            User owner,
+            LocalDate startDate,
+            LocalDate endDate);
+    List<Lease> findByUnit_Owner(User owner);
+    
+    List<Lease> findByUnit_OwnerAndStartDateBetween(
+            User owner, LocalDate startDate, LocalDate endDate);
 }

@@ -99,9 +99,10 @@ public class UnitServiceImpl implements UnitService {
                         organization.getId());
 
         Property property =
-                getOwnedProperty(
+                getPropertyForUnitCreation(
                         propertyId,
-                        currentUser);
+                        currentUser,
+                        organization);
 
         ensurePropertyAccess(
                 property,
@@ -196,90 +197,59 @@ public class UnitServiceImpl implements UnitService {
     // GET UNITS BY PROPERTY
     // =========================================================
 
+
     @Override
     @Transactional(readOnly = true)
     public List<UnitResponseDTO> getUnitsByProperty(
             Long propertyId) {
 
-        User currentUser =
-                getCurrentUser();
+        User currentUser = getCurrentUser();
 
         Organization organization =
-                getActiveOrganization(
-                        currentUser);
+                getActiveOrganization(currentUser);
 
         Property property =
-                propertyRepository.findById(
-                        propertyId)
+                propertyRepository.findById(propertyId)
                         .orElseThrow(() ->
                                 new ResourceNotFoundException(
                                         "Property not found"));
 
-        /*
-         * -----------------------------------------------------
-         * PROPERTY OWNER
-         * -----------------------------------------------------
-         *
-         * Property owner can see all units in the property.
-         */
-        if (isPropertyOwner(
-                property,
-                currentUser)) {
+        // The actual property owner can see all units.
+        if (isPropertyOwner(property, currentUser)) {
+
+            return unitRepository.findByProperty(property)
+                    .stream()
+                    .map(this::mapToResponse)
+                    .collect(Collectors.toList());
+        }
+
+        // A user with active unit ownership can see their own units.
+        List<Unit> userOwnedUnits =
+                unitRepository.findOwnedUnitsByPropertyAndUser(
+                        propertyId,
+                        currentUser.getId(),
+                        UnitOwnershipStatus.ACTIVE);
+
+        if (!userOwnedUnits.isEmpty()) {
+            return userOwnedUnits.stream()
+                    .map(this::mapToResponse)
+                    .collect(Collectors.toList());
+        }
+
+        // Property access alone must not expose every unit.
+        if (hasPropertyAccess(property, currentUser, organization)) {
 
             return unitRepository
-                    .findByProperty(property)
+                    .findByPropertyAndOwningOrganization(
+                            propertyId,
+                            organization.getId(),
+                            UnitOwnershipStatus.ACTIVE)
                     .stream()
                     .map(this::mapToResponse)
                     .collect(Collectors.toList());
         }
 
-        /*
-         * -----------------------------------------------------
-         * MANAGER
-         * -----------------------------------------------------
-         *
-         * Manager can see all units only when they have active
-         * PropertyAccess for this property.
-         */
-        if (hasPropertyAccess(
-                property,
-                currentUser,
-                organization)) {
-
-            return unitRepository
-                    .findByProperty(property)
-                    .stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
-        }
-
-        /*
-         * -----------------------------------------------------
-         * UNIT OWNER
-         * -----------------------------------------------------
-         *
-         * A user who owns individual units can see only their
-         * own units.
-         *
-         * This is the important new rule.
-         */
-        List<Unit> ownedUnits =
-                unitRepository
-                        .findOwnedUnitsByPropertyAndUser(
-                                propertyId,
-                                currentUser.getId(),
-                                UnitOwnershipStatus.ACTIVE);
-
-        if (!ownedUnits.isEmpty()) {
-
-            return ownedUnits
-                    .stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
-        }
-
-        throw new ResourceNotFoundException(
-                "Property not found");
+        throw new ResourceNotFoundException("Property not found");
     }
 
     // =========================================================
@@ -573,23 +543,60 @@ public class UnitServiceImpl implements UnitService {
     // GET OWNED PROPERTY
     // =========================================================
 
-    private Property getOwnedProperty(
-            Long propertyId,
-            User currentUser) {
 
-        Property property =
-                propertyRepository
-                        .findById(propertyId)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Property not found"));
+/**
+ * Returns a property when the current owner is authorized
+ * to register a unit in it.
+ *
+ * Authorization rules:
+ * 1. The original property owner can create units.
+ * 2. Another organization owner can create units only when
+ *    approved property access is active for that user and
+ *    organization.
+ * 3. Property access does not grant ownership of existing
+ *    units belonging to another organization.
+ */
+private Property getPropertyForUnitCreation(
+        Long propertyId,
+        User currentUser,
+        Organization organization) {
 
-        verifyPropertyOwnership(
-                property,
-                currentUser);
+    Property property =
+            propertyRepository.findById(propertyId)
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException(
+                                    "Property not found"));
+
+    boolean originalPropertyOwner =
+            property.getOwner() != null
+            && currentUser != null
+            && property.getOwner().getId() != null
+            && property.getOwner().getId()
+                    .equals(currentUser.getId())
+            && property.getOrganization() != null
+            && organization != null
+            && property.getOrganization().getId() != null
+            && property.getOrganization().getId()
+                    .equals(organization.getId());
+
+    if (originalPropertyOwner) {
+        return property;
+    }
+
+    // Cross-organization access must have been approved first.
+    if (hasPropertyAccess(
+            property,
+            currentUser,
+            organization)) {
 
         return property;
     }
+
+    // Do not reveal inaccessible property records.
+    throw new ResourceNotFoundException(
+            "Property not found");
+}
+
 
     // =========================================================
     // VERIFY PROPERTY OWNERSHIP
@@ -650,31 +657,22 @@ public class UnitServiceImpl implements UnitService {
             User currentUser,
             Organization organization) {
 
-        if (property == null ||
-                currentUser == null ||
-                organization == null) {
-
+        if (property == null
+                || currentUser == null
+                || organization == null) {
             return false;
         }
 
-        /*
-         * PropertyAccess is organization-scoped.
-         */
-        if (property.getOrganization() == null ||
-                !organization.getId()
-                        .equals(
-                                property
-                                        .getOrganization()
-                                        .getId())) {
+        PropertyAccess access =
+                propertyAccessRepository
+                        .findByPropertyAndOrganizationAndUser(
+                                property,
+                                organization,
+                                currentUser)
+                        .orElse(null);
 
-            return false;
-        }
-
-        return propertyAccessRepository
-                .existsByPropertyAndUserAndStatus(
-                        property,
-                        currentUser,
-                        PropertyAccessStatus.ACTIVE);
+        return access != null
+                && access.getStatus() == PropertyAccessStatus.ACTIVE;
     }
 
     // =========================================================
@@ -686,77 +684,41 @@ public class UnitServiceImpl implements UnitService {
             User currentUser,
             Organization organization) {
 
-        if (unit == null ||
-                unit.getProperty() == null) {
-
-            throw new ResourceNotFoundException(
-                    "Unit not found");
+        if (unit == null || unit.getProperty() == null) {
+            throw new ResourceNotFoundException("Unit not found");
         }
 
-        Property property =
-                unit.getProperty();
+        Property property = unit.getProperty();
 
-        /*
-         * -----------------------------------------------------
-         * 1. PROPERTY OWNER
-         * -----------------------------------------------------
-         *
-         * Property owner can see every unit.
-         */
-        if (isPropertyOwner(
-                property,
-                currentUser)) {
-
+        // The property owner can view every unit in their property.
+        if (isPropertyOwner(property, currentUser)) {
             return;
         }
 
-        /*
-         * -----------------------------------------------------
-         * 2. DIRECT UNIT OWNER
-         * -----------------------------------------------------
-         *
-         * IMPORTANT:
-         *
-         * Do NOT require property.organization == current
-         * organization here.
-         *
-         * A physical property can contain units owned by
-         * different RentFlow organizations.
-         */
+        // A unit owner can view their own actively assigned unit.
         boolean ownsUnit =
-                unitOwnershipRepository
-                        .existsByUnitAndUserAndStatus(
-                                unit,
-                                currentUser,
-                                UnitOwnershipStatus.ACTIVE);
+                unitOwnershipRepository.existsByUnitAndUserAndStatus(
+                        unit,
+                        currentUser,
+                        UnitOwnershipStatus.ACTIVE);
 
         if (ownsUnit) {
-
             return;
         }
 
-        /*
-         * -----------------------------------------------------
-         * 3. MANAGER / PROPERTY ACCESS
-         * -----------------------------------------------------
-         *
-         * PropertyAccess remains organization scoped.
-         */
-        if (hasPropertyAccess(
-                property,
-                currentUser,
-                organization)) {
-
+        // Property access alone is not enough.
+        // The unit must also be assigned to the user's organization.
+        if (organization != null
+                && hasPropertyAccess(property, currentUser, organization)
+                && unitOwnershipRepository
+                        .existsByUnitAndOrganizationAndStatus(
+                                unit,
+                                organization,
+                                UnitOwnershipStatus.ACTIVE)) {
             return;
         }
 
-        /*
-         * -----------------------------------------------------
-         * 4. DENY
-         * -----------------------------------------------------
-         */
-        throw new ResourceNotFoundException(
-                "Unit not found");
+        throw new ResourceNotFoundException("Unit not found");
     }
 
     // =========================================================

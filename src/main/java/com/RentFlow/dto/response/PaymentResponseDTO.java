@@ -3,7 +3,7 @@ package com.RentFlow.dto.response;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-
+import com.RentFlow.enums.PaymentType;
 import com.RentFlow.enums.PaymentMethod;
 import com.RentFlow.enums.PaymentStatus;
 
@@ -12,7 +12,7 @@ public class PaymentResponseDTO {
     private Long id;
 
     private Long leaseId;
-
+    private PaymentType paymentType;
     private Long tenantId;
 
     private String tenantName;
@@ -148,5 +148,13 @@ public class PaymentResponseDTO {
 
     public void setTransactionReference(String transactionReference) {
         this.transactionReference = transactionReference;
+    }
+    
+    public PaymentType getPaymentType() {
+        return paymentType;
+    }
+
+    public void setPaymentType(PaymentType paymentType) {
+        this.paymentType = paymentType;
     }
 }

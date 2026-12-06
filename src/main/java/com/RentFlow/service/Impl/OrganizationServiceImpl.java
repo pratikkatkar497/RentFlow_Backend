@@ -2,7 +2,8 @@ package com.RentFlow.service.Impl;
 
 import java.util.List;
 import java.util.stream.Collectors;
-
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -296,6 +297,39 @@ public class OrganizationServiceImpl
 
         organizationRepository.save(
                 organization);
+    }
+    
+    @Override
+    @Transactional(readOnly = true)
+    public OrganizationResponseDTO getMyOrganization() {
+
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getName())) {
+            throw new BusinessException("Authentication required");
+        }
+
+        User currentUser = userRepository
+                .findByEmail(authentication.getName())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Current user not found"));
+
+        if (currentUser.getRole() == null
+                || currentUser.getRole().getName() != RoleType.OWNER) {
+            throw new BusinessException(
+                    "Only OWNER can access this organization endpoint");
+        }
+
+        if (currentUser.getOrganization() == null) {
+            throw new ResourceNotFoundException(
+                    "No organization is assigned to the current owner");
+        }
+
+        return mapToResponse(currentUser.getOrganization());
     }
 
     private OrganizationResponseDTO mapToResponse(
