@@ -1,12 +1,15 @@
+
 package com.RentFlow.specification;
 
 import javax.persistence.criteria.Predicate;
+import javax.persistence.criteria.Subquery;
 
 import org.springframework.data.jpa.domain.Specification;
 
 import com.RentFlow.entity.Tenant;
-import com.RentFlow.entity.User;
+import com.RentFlow.entity.UnitOwnership;
 import com.RentFlow.enums.TenantStatus;
+import com.RentFlow.enums.UnitOwnershipStatus;
 
 public class TenantSpecification {
 
@@ -14,7 +17,7 @@ public class TenantSpecification {
     }
 
     public static Specification<Tenant> filterTenants(
-            User owner,
+            Long organizationId,
             String search,
             TenantStatus status,
             String occupation,
@@ -25,101 +28,99 @@ public class TenantSpecification {
             Predicate predicate =
                     criteriaBuilder.conjunction();
 
-            // =====================================================
-            // Owner Isolation
-            // =====================================================
-            //
-            // New relationship:
-            //
-            // Tenant -> Unit -> Property -> Owner
-            //
-            // Temporary migration fallback:
-            //
-            // Tenant -> Property -> Owner
-            //
-            // This allows old tenant records to continue working
-            // until property_id is completely removed from Tenant.
-            // =====================================================
-
-            Predicate unitOwnerPredicate =
-                    criteriaBuilder.equal(
-                            root.get("unit")
-                                 .get("property")
-                                 .get("owner"),
-                            owner);
-
-            Predicate propertyOwnerPredicate =
-                    criteriaBuilder.equal(
-                            root.get("property")
-                                 .get("owner"),
-                            owner);
-
-            Predicate ownerPredicate =
-                    criteriaBuilder.or(
-                            unitOwnerPredicate,
-                            propertyOwnerPredicate);
+            // =================================================
+            // UNIT OWNERSHIP ORGANIZATION ISOLATION
+            // =================================================
 
             predicate = criteriaBuilder.and(
                     predicate,
-                    ownerPredicate);
+                    criteriaBuilder.isNotNull(root.get("unit"))
+            );
 
-            // =====================================================
-            // Search
-            // =====================================================
-            //
-            // Searches:
-            // firstName
-            // lastName
-            // email
-            // phone
-            // =====================================================
+            Subquery<Long> ownershipSubquery =
+                    query.subquery(Long.class);
 
-            if (search != null &&
-                    !search.trim().isEmpty()) {
+            javax.persistence.criteria.Root<UnitOwnership>
+                    ownershipRoot =
+                    ownershipSubquery.from(UnitOwnership.class);
+
+            ownershipSubquery.select(
+                    ownershipRoot.get("id")
+            );
+
+            ownershipSubquery.where(
+
+                    criteriaBuilder.equal(
+                            ownershipRoot.get("unit").get("id"),
+                            root.get("unit").get("id")
+                    ),
+
+                    criteriaBuilder.equal(
+                            ownershipRoot.get("organization").get("id"),
+                            organizationId
+                    ),
+
+                    criteriaBuilder.equal(
+                            ownershipRoot.get("status"),
+                            UnitOwnershipStatus.ACTIVE
+                    )
+            );
+
+            predicate = criteriaBuilder.and(
+                    predicate,
+                    criteriaBuilder.exists(ownershipSubquery)
+            );
+
+            // =================================================
+            // SEARCH
+            // =================================================
+
+            if (search != null && !search.trim().isEmpty()) {
 
                 String searchPattern =
-                        "%" +
-                        search.trim().toLowerCase() +
-                        "%";
+                        "%" + search.trim().toLowerCase() + "%";
 
                 Predicate firstName =
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
                                         root.get("firstName")),
-                                searchPattern);
+                                searchPattern
+                        );
 
                 Predicate lastName =
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
                                         root.get("lastName")),
-                                searchPattern);
+                                searchPattern
+                        );
 
                 Predicate email =
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
                                         root.get("email")),
-                                searchPattern);
+                                searchPattern
+                        );
 
                 Predicate phone =
                         criteriaBuilder.like(
                                 root.get("phone"),
-                                searchPattern);
+                                searchPattern
+                        );
 
-                Predicate searchPredicate =
+                predicate = criteriaBuilder.and(
+                        predicate,
                         criteriaBuilder.or(
                                 firstName,
                                 lastName,
                                 email,
-                                phone);
-
-                predicate = criteriaBuilder.and(
-                        predicate,
-                        searchPredicate);
+                                phone
+                        )
+                );
             }
 
-            // =====================================================
-            // Status
-            // =====================================================
+            // =================================================
+            // STATUS
+            // =================================================
 
             if (status != null) {
 
@@ -127,12 +128,14 @@ public class TenantSpecification {
                         predicate,
                         criteriaBuilder.equal(
                                 root.get("status"),
-                                status));
+                                status
+                        )
+                );
             }
 
-            // =====================================================
-            // Occupation
-            // =====================================================
+            // =================================================
+            // OCCUPATION
+            // =================================================
 
             if (occupation != null &&
                     !occupation.trim().isEmpty()) {
@@ -142,14 +145,14 @@ public class TenantSpecification {
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
                                         root.get("occupation")),
-                                "%" +
-                                occupation.trim().toLowerCase() +
-                                "%"));
+                                "%" + occupation.trim().toLowerCase() + "%"
+                        )
+                );
             }
 
-            // =====================================================
-            // Company
-            // =====================================================
+            // =================================================
+            // COMPANY
+            // =================================================
 
             if (companyName != null &&
                     !companyName.trim().isEmpty()) {
@@ -159,9 +162,9 @@ public class TenantSpecification {
                         criteriaBuilder.like(
                                 criteriaBuilder.lower(
                                         root.get("companyName")),
-                                "%" +
-                                companyName.trim().toLowerCase() +
-                                "%"));
+                                "%" + companyName.trim().toLowerCase() + "%"
+                        )
+                );
             }
 
             return predicate;

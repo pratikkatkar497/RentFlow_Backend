@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import javax.persistence.LockModeType;
-import com.RentFlow.enums.PaymentType;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -17,8 +17,10 @@ import org.springframework.data.repository.query.Param;
 import com.RentFlow.entity.Lease;
 import com.RentFlow.entity.Payment;
 import com.RentFlow.entity.Tenant;
+import com.RentFlow.entity.Unit;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.PaymentStatus;
+import com.RentFlow.enums.PaymentType;
 
 public interface PaymentRepository
         extends JpaRepository<Payment, Long>,
@@ -34,6 +36,13 @@ public interface PaymentRepository
 	        LocalDate dueDate,
 	        PaymentType paymentType,
 	        Long id);
+	
+	
+	List<Payment> findByLease_TenantAndLease_UnitAndPaymentType(
+	        Tenant tenant,
+	        Unit unit,
+	        PaymentType paymentType
+	);
 	
 	List<Payment> findByLease_Unit_Property_Owner(
 	        User owner);

@@ -1,6 +1,5 @@
-package com.RentFlow.service.Impl;
 
-import java.time.LocalDateTime;
+package com.RentFlow.service.Impl;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +11,7 @@ import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Tenant;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.NotificationType;
+import com.RentFlow.enums.PaymentType;
 import com.RentFlow.repository.PaymentRepository;
 import com.RentFlow.repository.UserRepository;
 
@@ -19,9 +19,7 @@ import com.RentFlow.repository.UserRepository;
 public class PaymentCreationPersistenceService {
 
     private final PaymentRepository paymentRepository;
-
     private final UserRepository userRepository;
-
     private final NotificationOutboxService notificationOutboxService;
 
     public PaymentCreationPersistenceService(
@@ -37,12 +35,8 @@ public class PaymentCreationPersistenceService {
     /**
      * Saves a scheduled payment in an independent transaction.
      *
-     * The payment and its notification outbox event are persisted
-     * within this same transaction.
-     *
-     * If the payment or outbox insert fails, this transaction rolls
-     * back. The caller can catch DataIntegrityViolationException
-     * and continue processing other leases.
+     * Payment and notification outbox event are persisted
+     * within the same transaction.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Payment saveGeneratedPayment(Payment payment) {
@@ -57,14 +51,13 @@ public class PaymentCreationPersistenceService {
         return savedPayment;
     }
 
-    private void enqueuePaymentDueNotification(
-            Payment payment) {
+    private void enqueuePaymentDueNotification(Payment payment) {
 
         Lease lease = payment.getLease();
-
         Tenant tenant = lease.getTenant();
 
-        if (tenant == null || tenant.getEmail() == null
+        if (tenant == null
+                || tenant.getEmail() == null
                 || tenant.getEmail().trim().isEmpty()) {
             return;
         }
@@ -73,11 +66,6 @@ public class PaymentCreationPersistenceService {
                 .findByEmail(tenant.getEmail())
                 .orElse(null);
 
-        /*
-         * Preserve the payment if no corresponding tenant user
-         * exists. In this case, there is no valid recipient for
-         * the notification.
-         */
         if (tenantUser == null) {
             return;
         }
@@ -89,10 +77,14 @@ public class PaymentCreationPersistenceService {
                         ? property.getPropertyName()
                         : "your rental property";
 
+        String paymentLabel =
+                getPaymentLabel(payment.getPaymentType());
+
         String title = "Payment Due";
 
         String message =
-                "Your rent payment of ₹"
+                "Your " + paymentLabel
+                        + " payment of ₹"
                         + payment.getAmount()
                         + " is due on "
                         + payment.getDueDate()
@@ -106,6 +98,19 @@ public class PaymentCreationPersistenceService {
                 title,
                 message
         );
+    }
+
+    private String getPaymentLabel(PaymentType paymentType) {
+
+        if (paymentType == PaymentType.MAINTENANCE) {
+            return "maintenance";
+        }
+
+        if (paymentType == PaymentType.SECURITY_DEPOSIT) {
+            return "security deposit";
+        }
+
+        return "rent";
     }
 
     private Long savedPaymentId(Payment payment) {
@@ -156,6 +161,12 @@ public class PaymentCreationPersistenceService {
                 || payment.getAmount().signum() <= 0) {
             throw new IllegalArgumentException(
                     "Payment amount must be greater than zero"
+            );
+        }
+
+        if (payment.getPaymentType() == null) {
+            throw new IllegalArgumentException(
+                    "Payment type must not be null"
             );
         }
 

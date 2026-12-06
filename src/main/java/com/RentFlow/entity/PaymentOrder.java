@@ -1,6 +1,8 @@
+
 package com.RentFlow.entity;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 import javax.persistence.Column;
 import javax.persistence.Entity;
@@ -12,6 +14,7 @@ import javax.persistence.GenerationType;
 import javax.persistence.Id;
 import javax.persistence.JoinColumn;
 import javax.persistence.ManyToOne;
+import javax.persistence.PrePersist;
 import javax.persistence.Table;
 
 import com.RentFlow.enums.PaymentOrderStatus;
@@ -32,12 +35,28 @@ public class PaymentOrder {
     @JoinColumn(name = "plan_id", nullable = false)
     private SubscriptionPlan plan;
 
-    @Column(name = "razorpay_order_id",
-            nullable = false, unique = true, length = 100)
+    /*
+     * Owner who initiated this purchase.
+     * Kept separately so historical purchases remain
+     * associated with the original purchaser.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "purchaser_id")
+    private User purchaser;
+
+    @Column(
+            name = "razorpay_order_id",
+            nullable = false,
+            unique = true,
+            length = 100
+    )
     private String razorpayOrderId;
 
-    @Column(name = "razorpay_payment_id",
-            unique = true, length = 100)
+    @Column(
+            name = "razorpay_payment_id",
+            unique = true,
+            length = 100
+    )
     private String razorpayPaymentId;
 
     @Column(nullable = false, precision = 12, scale = 2)
@@ -50,7 +69,26 @@ public class PaymentOrder {
     @Column(nullable = false, length = 20)
     private PaymentOrderStatus status = PaymentOrderStatus.CREATED;
 
+    /*
+     * Date and time when the payment order was created.
+     */
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    /*
+     * Date and time when payment was successfully verified.
+     */
+    @Column(name = "paid_at")
+    private LocalDateTime paidAt;
+
     public PaymentOrder() {
+    }
+
+    @PrePersist
+    protected void onCreate() {
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
     }
 
     public Long getId() {
@@ -71,6 +109,14 @@ public class PaymentOrder {
 
     public void setPlan(SubscriptionPlan plan) {
         this.plan = plan;
+    }
+
+    public User getPurchaser() {
+        return purchaser;
+    }
+
+    public void setPurchaser(User purchaser) {
+        this.purchaser = purchaser;
     }
 
     public String getRazorpayOrderId() {
@@ -111,5 +157,17 @@ public class PaymentOrder {
 
     public void setStatus(PaymentOrderStatus status) {
         this.status = status;
+    }
+
+    public LocalDateTime getCreatedAt() {
+        return createdAt;
+    }
+
+    public LocalDateTime getPaidAt() {
+        return paidAt;
+    }
+
+    public void setPaidAt(LocalDateTime paidAt) {
+        this.paidAt = paidAt;
     }
 }

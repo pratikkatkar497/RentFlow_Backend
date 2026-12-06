@@ -1,6 +1,7 @@
 
 package com.RentFlow.service.Impl;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -246,29 +247,35 @@ public class LeaseServiceImpl implements LeaseService {
         if (savedLease.getSecurityDeposit() != null
                 && savedLease.getSecurityDeposit().signum() > 0) {
 
-            Payment depositPayment = new Payment();
+            List<Payment> previousDeposits =
+                    paymentRepository.findByLease_TenantAndLease_UnitAndPaymentType(
+                            tenant,
+                            unit,
+                            PaymentType.SECURITY_DEPOSIT
+                    );
 
-            depositPayment.setLease(savedLease);
+            BigDecimal retainedDeposit = previousDeposits.stream()
+                    .filter(payment -> payment.getStatus() == PaymentStatus.PAID)
+                    .map(Payment::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-            depositPayment.setAmount(
-                    savedLease.getSecurityDeposit());
+            BigDecimal depositShortfall =
+                    savedLease.getSecurityDeposit().subtract(retainedDeposit);
 
-            depositPayment.setPaymentType(
-                    PaymentType.SECURITY_DEPOSIT);
+            if (depositShortfall.signum() > 0) {
 
-            depositPayment.setDueDate(
-                    savedLease.getStartDate());
+                Payment depositPayment = new Payment();
+                depositPayment.setLease(savedLease);
+                depositPayment.setAmount(depositShortfall);
+                depositPayment.setPaymentType(PaymentType.SECURITY_DEPOSIT);
+                depositPayment.setDueDate(savedLease.getStartDate());
+                depositPayment.setPaymentDate(null);
+                depositPayment.setStatus(PaymentStatus.PENDING);
+                depositPayment.setPaymentMethod(null);
+                depositPayment.setTransactionReference(null);
 
-            depositPayment.setPaymentDate(null);
-
-            depositPayment.setStatus(
-                    PaymentStatus.PENDING);
-
-            depositPayment.setPaymentMethod(null);
-
-            depositPayment.setTransactionReference(null);
-
-            paymentRepository.saveAndFlush(depositPayment);
+                paymentRepository.saveAndFlush(depositPayment);
+            }
         }
         /*
          * IMPORTANT:
@@ -1018,105 +1025,108 @@ public LeaseResponseDTO activateLease(
     // TERMINATE LEASE
     // =========================================================
 
-    @Override
-    public LeaseResponseDTO terminateLease(
-            Long leaseId,
-            String email) {
 
-        User owner = getCurrentUser(email);
+@Override
+public LeaseResponseDTO terminateLease(
+        Long leaseId,
+        String email) {
 
-        verifyOwner(owner);
+    User owner = getCurrentUser(email);
 
-        Organization organization =
-                getActiveOrganization(owner);
+    verifyOwner(owner);
 
-        Lease lease =
-                leaseRepository
-                        .findById(leaseId)
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Lease not found"));
+    Organization organization =
+            getActiveOrganization(owner);
 
-        validateLeaseOwnership(
-                lease,
-                owner,
-                organization);
+    Lease lease =
+            leaseRepository
+                    .findById(leaseId)
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException(
+                                    "Lease not found"));
 
-        if (lease.getStatus() !=
-                LeaseStatus.ACTIVE) {
+    validateLeaseOwnership(
+            lease,
+            owner,
+            organization);
 
-            throw new BadRequestException(
-                    "Only active leases can be terminated");
-        }
-
-        Unit unit =
-                lease.getUnit();
-
-        Tenant tenant =
-                lease.getTenant();
-
-        if (unit == null) {
-            throw new ResourceNotFoundException(
-                    "Unit not found for lease");
-        }
-
-        if (tenant == null) {
-            throw new ResourceNotFoundException(
-                    "Tenant not found for lease");
-        }
-
-        /*
-         * Lock tenant first.
-         */
-        Tenant lockedTenant =
-                tenantRepository
-                        .findByIdForUpdate(
-                                tenant.getId())
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Tenant not found"));
-
-        /*
-         * Lock unit second.
-         */
-        Unit lockedUnit =
-                unitRepository
-                        .findByIdForUpdate(
-                                unit.getId())
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException(
-                                        "Unit not found"));
-
-        validateUnitOwnership(
-                lockedUnit,
-                owner,
-                organization);
-
-        /*
-         * The lease being terminated is the active lease
-         * responsible for occupancy.
-         */
-        lease.setStatus(
-                LeaseStatus.TERMINATED);
-
-        /*
-         * No active lease remains for this unit.
-         *
-         * Therefore it becomes AVAILABLE.
-         */
-        lockedUnit.setStatus(
-                UnitStatus.AVAILABLE);
-
-        unitRepository.saveAndFlush(
-                lockedUnit);
-
-        Lease terminatedLease =
-                leaseRepository.saveAndFlush(
-                        lease);
-
-        return convertToResponse(
-                terminatedLease);
+    if (lease.getStatus() != LeaseStatus.ACTIVE) {
+        throw new BadRequestException(
+                "Only active leases can be terminated");
     }
+
+    Unit unit = lease.getUnit();
+
+    Tenant tenant = lease.getTenant();
+
+    if (unit == null) {
+        throw new ResourceNotFoundException(
+                "Unit not found for lease");
+    }
+
+    if (tenant == null) {
+        throw new ResourceNotFoundException(
+                "Tenant not found for lease");
+    }
+
+    /*
+     * Lock tenant first.
+     */
+    tenantRepository
+            .findByIdForUpdate(tenant.getId())
+            .orElseThrow(() ->
+                    new ResourceNotFoundException(
+                            "Tenant not found"));
+
+    /*
+     * Lock unit second.
+     */
+    Unit lockedUnit =
+            unitRepository
+                    .findByIdForUpdate(unit.getId())
+                    .orElseThrow(() ->
+                            new ResourceNotFoundException(
+                                    "Unit not found"));
+
+    validateUnitOwnership(
+            lockedUnit,
+            owner,
+            organization);
+
+    /*
+     * Terminate the lease first.
+     */
+    lease.setStatus(LeaseStatus.TERMINATED);
+
+    leaseRepository.saveAndFlush(lease);
+
+    /*
+     * Check whether another active lease exists
+     * for the same unit.
+     */
+    boolean anotherActiveLeaseExists =
+            leaseRepository.existsByUnitAndStatus(
+                    lockedUnit,
+                    LeaseStatus.ACTIVE);
+
+    /*
+     * Make the unit available only when:
+     * 1. No other active lease exists.
+     * 2. The unit is currently occupied.
+     *
+     * Preserve other statuses such as MAINTENANCE.
+     */
+    if (!anotherActiveLeaseExists
+            && lockedUnit.getStatus() == UnitStatus.OCCUPIED) {
+
+        lockedUnit.setStatus(UnitStatus.AVAILABLE);
+
+        unitRepository.saveAndFlush(lockedUnit);
+    }
+
+    return convertToResponse(lease);
+}
+
 
     // =========================================================
     // GET TENANT LEASES
