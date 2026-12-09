@@ -1,3 +1,4 @@
+
 package com.RentFlow.service;
 
 import com.RentFlow.dto.response.PageResponseDTO;
@@ -11,6 +12,5 @@ public interface AdminSubscriptionPurchaseService {
                     int page,
                     int size,
                     PaymentOrderStatus status,
-                    String search,
-                    Long organizationId);
+                    String search);
 }
