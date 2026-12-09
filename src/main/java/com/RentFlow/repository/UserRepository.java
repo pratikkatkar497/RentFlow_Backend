@@ -1,4 +1,3 @@
-
 package com.RentFlow.repository;
 
 import java.time.LocalDateTime;
@@ -14,64 +13,66 @@ import com.RentFlow.enums.RoleType;
 
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    boolean existsByEmail(String email);
+	boolean existsByEmail(String email);
 
-    boolean existsByPhone(String phone);
+	boolean existsByPhone(String phone);
 
-    Optional<User> findByPhone(String phone);
+	Optional<User> findByPhone(String phone);
 
-    @Query("""
-            SELECT u
-            FROM User u
-            JOIN FETCH u.role
-            LEFT JOIN FETCH u.organization
-            WHERE u.email = :email
-            """)
-    Optional<User> findByEmail(@Param("email") String email);
+	/*
+	 * Authentication query.
+	 *
+	 * Role and organization are fetched together so JWT authentication does not
+	 * depend on lazy relationships after the repository transaction is closed.
+	 */
+	@Query("""
+			SELECT u
+			FROM User u
+			JOIN FETCH u.role
+			LEFT JOIN FETCH u.organization
+			WHERE u.email = :email
+			""")
+	Optional<User> findByEmail(@Param("email") String email);
 
-    long countByOrganizationId(Long organizationId);
+	long countByOrganizationId(Long organizationId);
 
-    long countByOrganizationIdAndEnabledTrue(Long organizationId);
+	List<User> findByOrganizationId(Long organizationId);
 
-    List<User> findByOrganizationId(Long organizationId);
+	long countByRole_Name(RoleType roleName);
 
-    long countByRole_Name(RoleType roleName);
+	long countByRole_NameAndEnabledTrue(RoleType roleName);
 
-    long countByRole_NameAndEnabledTrue(RoleType roleName);
+	List<User> findAllByOrderByIdDesc();
 
-    List<User> findAllByOrderByIdDesc();
+	List<User> findByRole_NameOrderByIdDesc(RoleType roleName);
 
-    List<User> findByRole_NameOrderByIdDesc(RoleType roleName);
+	Optional<User> findFirstByRole_Name(RoleType roleName);
 
-    Optional<User> findFirstByRole_Name(RoleType roleName);
+	@Query("""
+			SELECT COUNT(u)
+			FROM User u
+			WHERE u.organization.id = :organizationId
+			  AND u.role.name IN :roles
+			  AND u.enabled = true
+			""")
+	long countStaffUsersByOrganizationId(@Param("organizationId") Long organizationId,
+			@Param("roles") List<RoleType> roles);
 
-    @Query("""
-            SELECT COUNT(u)
-            FROM User u
-            WHERE u.organization.id = :organizationId
-              AND u.role.name IN :roles
-              AND u.enabled = true
-            """)
-    long countStaffUsersByOrganizationId(
-            @Param("organizationId") Long organizationId,
-            @Param("roles") List<RoleType> roles);
+	/*
+	 * Used when validating whether an organization already has an OWNER even when
+	 * organization.owner_id is NULL.
+	 */
+	Optional<User> findFirstByOrganizationIdAndRole_Name(Long organizationId, RoleType roleName);
 
-    Optional<User> findFirstByOrganizationIdAndRole_Name(
-            Long organizationId,
-            RoleType roleName);
+	@Query("""
+			SELECT u
+			FROM User u
+			JOIN FETCH u.role
+			LEFT JOIN FETCH u.organization
+			WHERE u.enabled = true
+			ORDER BY u.id ASC
+			""")
+	List<User> findAllEnabledUsersForAnnouncement();
 
-    @Query("""
-            SELECT u
-            FROM User u
-            JOIN FETCH u.role
-            LEFT JOIN FETCH u.organization
-            WHERE u.enabled = true
-            ORDER BY u.id ASC
-            """)
-    List<User> findAllEnabledUsersForAnnouncement();
-
-    List<User> findByRole_NameAndCreatedAtBetween(
-            RoleType roleName,
-            LocalDateTime start,
-            LocalDateTime end);
+	List<User> findByRole_NameAndCreatedAtBetween(RoleType roleName, LocalDateTime start, LocalDateTime end);
 }

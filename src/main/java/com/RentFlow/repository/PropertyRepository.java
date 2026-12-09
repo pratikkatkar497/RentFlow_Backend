@@ -175,49 +175,4 @@ public interface PropertyRepository
 
     List<Property> findByPhysicalIdentityKey(
             String physicalIdentityKey);
-    
- // =========================================================
- // OWNER ACCESS - OWNED + APPROVED SHARED PROPERTIES
- // =========================================================
-
- @Query("""
-         SELECT DISTINCT p
-         FROM Property p
-         WHERE p.organization.id = :organizationId
-            OR EXISTS (
-                 SELECT pa.id
-                 FROM PropertyAccess pa
-                 WHERE pa.property = p
-                   AND pa.organization.id = :organizationId
-                   AND pa.user.id = :userId
-                   AND pa.status =
-                       com.RentFlow.enums.PropertyAccessStatus.ACTIVE
-            )
-         """)
- Page<Property> findPropertiesAccessibleToOwner(
-         @Param("organizationId") Long organizationId,
-         @Param("userId") Long userId,
-         Pageable pageable);
-
- @Query("""
-         SELECT DISTINCT p
-         FROM Property p
-         WHERE p.id = :propertyId
-           AND (
-                 p.organization.id = :organizationId
-                 OR EXISTS (
-                     SELECT pa.id
-                     FROM PropertyAccess pa
-                     WHERE pa.property = p
-                       AND pa.organization.id = :organizationId
-                       AND pa.user.id = :userId
-                       AND pa.status =
-                           com.RentFlow.enums.PropertyAccessStatus.ACTIVE
-                 )
-           )
-         """)
- Optional<Property> findPropertyAccessibleToOwner(
-         @Param("propertyId") Long propertyId,
-         @Param("organizationId") Long organizationId,
-         @Param("userId") Long userId);
 }

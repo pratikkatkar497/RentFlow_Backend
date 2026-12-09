@@ -265,11 +265,10 @@ private String buildPhysicalIdentityKey(Property property) {
 
         if (role == RoleType.OWNER) {
 
-        	return propertyRepository
-        	        .findPropertyAccessibleToOwner(
-        	                propertyId,
-        	                organizationId,
-        	                user.getId())
+            return propertyRepository
+                    .findByIdAndOrganizationId(
+                            propertyId,
+                            organizationId)
                     .orElseThrow(() ->
                             new ResourceNotFoundException(
                                     "Property not found"));
@@ -642,10 +641,10 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
 
             properties =
                     propertyRepository
-                            .findPropertiesAccessibleToOwner(
+                            .findByOrganizationId(
                                     organizationId,
-                                    currentUser.getId(),
                                     pageable);
+
         } else if (role == RoleType.MANAGER) {
 
             properties =
@@ -880,18 +879,10 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
         // to another organization.
         // =========================================================
 
-        Organization organization =
-                getCurrentOrganization(currentUser);
-
         Property property =
-                propertyRepository
-                        .findByIdAndOrganizationId(
-                                id,
-                                organization.getId())
-                        .orElseThrow(() ->
-                                new AccessDeniedException(
-                                        "Only the original owning organization "
-                                        + "can delete this property"));
+                getAuthorizedProperty(
+                        id,
+                        currentUser);
 
         // =========================================================
         // 4. DO NOT DELETE PROPERTY WITH TENANT HISTORY
@@ -1172,28 +1163,12 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
     // RESPONSE WITHOUT SUMMARY
     // =========================================================
 
-    private PropertyResponseDTO convertToResponseWithoutSummary(
-            Property property) {
+    private PropertyResponseDTO
+            convertToResponseWithoutSummary(
+                    Property property) {
 
-        PropertyResponseDTO response =
-                modelMapper.map(
-                        property,
-                        PropertyResponseDTO.class);
-
-        User currentUser = getCurrentUser();
-
-        Organization currentOrganization =
-                getCurrentOrganization(currentUser);
-
-        boolean isOriginalOrganization =
-                property.getOrganization() != null
-                && currentOrganization.getId().equals(
-                        property.getOrganization().getId());
-
-        response.setCanManagePropertyMaster(
-                isOriginalOrganization
-                && getRole(currentUser) == RoleType.OWNER);
-
-        return response;
+        return modelMapper.map(
+                property,
+                PropertyResponseDTO.class);
     }
 }
