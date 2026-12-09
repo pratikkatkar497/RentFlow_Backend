@@ -11,6 +11,7 @@ public class PropertyResponseDTO {
 	private Long ownerId;
 	private String ownerName;
 
+	private boolean canManagePropertyMaster;
     // =========================================================
     // Basic Property Information
     // =========================================================
@@ -134,9 +135,19 @@ public class PropertyResponseDTO {
         this.description = description;
     }
 
+    
+    public boolean isCanManagePropertyMaster() {
+        return canManagePropertyMaster;
+    }
+
+    public void setCanManagePropertyMaster(
+            boolean canManagePropertyMaster) {
+        this.canManagePropertyMaster = canManagePropertyMaster;
+    }
     public PropertyType getPropertyType() {
         return propertyType;
     }
+    
 
     public void setPropertyType(PropertyType propertyType) {
         this.propertyType = propertyType;

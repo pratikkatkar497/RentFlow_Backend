@@ -334,8 +334,9 @@ public class PropertyAccessRequestServiceImpl
                 .collect(Collectors.toList());
     }
 
+
     // =========================================================
-    // INCOMING REQUESTS - SUPER ADMIN REVIEW QUEUE
+    // INCOMING REQUESTS - SUPER ADMIN REQUEST HISTORY
     // =========================================================
 
     @Override
@@ -346,8 +347,7 @@ public class PropertyAccessRequestServiceImpl
         requireSuperAdmin(currentUser);
 
         return requestRepository
-                .findByStatusOrderByRequestedAtDesc(
-                        PropertyAccessRequestStatus.PENDING)
+                .findAllByOrderByRequestedAtDesc()
                 .stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
