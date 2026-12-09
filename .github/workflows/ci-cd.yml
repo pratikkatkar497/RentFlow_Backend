@@ -30,5 +30,3 @@ jobs:
     steps:
       - name: Trigger Render Deploy Hook
         run: curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}"
-
-      
