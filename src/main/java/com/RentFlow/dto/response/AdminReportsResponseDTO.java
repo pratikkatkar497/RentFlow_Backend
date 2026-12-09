@@ -11,15 +11,18 @@ public class AdminReportsResponseDTO {
     private LocalDate startDate;
     private LocalDate endDate;
 
+    // Platform-wide organization statistics
     private long totalOrganizations;
     private long activeOrganizations;
     private long suspendedOrganizations;
     private long closedOrganizations;
 
+    // Platform-wide owner statistics
     private long totalOwners;
     private long enabledOwners;
     private long disabledOwners;
 
+    // Platform-wide subscription statistics
     private long totalSubscriptions;
 
     private Map<String, Long> subscriptionsByStatus =
@@ -28,8 +31,16 @@ public class AdminReportsResponseDTO {
     private Map<String, Long> subscriptionsByPlan =
             new LinkedHashMap<>();
 
+    // Registration trends for the selected date range
     private List<MonthlyCount> monthlyOrganizationRegistrations;
     private List<MonthlyCount> monthlyOwnerRegistrations;
+
+    // Platform-wide Property Access Request statistics
+    private long totalPropertyAccessRequests;
+    private long pendingPropertyAccessRequests;
+    private long approvedPropertyAccessRequests;
+    private long rejectedPropertyAccessRequests;
+    private long cancelledPropertyAccessRequests;
 
     public LocalDate getStartDate() {
         return startDate;
@@ -146,6 +157,46 @@ public class AdminReportsResponseDTO {
     public void setMonthlyOwnerRegistrations(
             List<MonthlyCount> monthlyOwnerRegistrations) {
         this.monthlyOwnerRegistrations = monthlyOwnerRegistrations;
+    }
+
+    public long getTotalPropertyAccessRequests() {
+        return totalPropertyAccessRequests;
+    }
+
+    public void setTotalPropertyAccessRequests(long value) {
+        this.totalPropertyAccessRequests = value;
+    }
+
+    public long getPendingPropertyAccessRequests() {
+        return pendingPropertyAccessRequests;
+    }
+
+    public void setPendingPropertyAccessRequests(long value) {
+        this.pendingPropertyAccessRequests = value;
+    }
+
+    public long getApprovedPropertyAccessRequests() {
+        return approvedPropertyAccessRequests;
+    }
+
+    public void setApprovedPropertyAccessRequests(long value) {
+        this.approvedPropertyAccessRequests = value;
+    }
+
+    public long getRejectedPropertyAccessRequests() {
+        return rejectedPropertyAccessRequests;
+    }
+
+    public void setRejectedPropertyAccessRequests(long value) {
+        this.rejectedPropertyAccessRequests = value;
+    }
+
+    public long getCancelledPropertyAccessRequests() {
+        return cancelledPropertyAccessRequests;
+    }
+
+    public void setCancelledPropertyAccessRequests(long value) {
+        this.cancelledPropertyAccessRequests = value;
     }
 
     public static class MonthlyCount {

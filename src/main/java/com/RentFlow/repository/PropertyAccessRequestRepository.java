@@ -39,18 +39,25 @@ public interface PropertyAccessRequestRepository
     findByRequestingOrganization_IdOrderByRequestedAtDesc(
             Long requestingOrganizationId);
 
-    // All pending requests for the Super Admin review queue.
+    // Find requests by status, newest first.
     List<PropertyAccessRequest>
     findByStatusOrderByRequestedAtDesc(
             PropertyAccessRequestStatus status);
 
-    // Pending requests for one specific property.
+    // Find all requests for Super Admin history.
+    List<PropertyAccessRequest>
+    findAllByOrderByRequestedAtDesc();
+
+    // Count requests by status for dashboard statistics.
+    long countByStatus(PropertyAccessRequestStatus status);
+
+    // Find pending requests for a specific property.
     List<PropertyAccessRequest>
     findByProperty_IdAndStatusOrderByRequestedAtDesc(
             Long propertyId,
             PropertyAccessRequestStatus status);
 
-    // Lock the request while approving or rejecting it.
+    // Lock request during approval or rejection.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT r
