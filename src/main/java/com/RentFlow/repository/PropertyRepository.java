@@ -175,4 +175,18 @@ public interface PropertyRepository
 
     List<Property> findByPhysicalIdentityKey(
             String physicalIdentityKey);
+
+ // =========================================================
+ // OWNER PROPERTY ACCESS
+ // =========================================================
+
+ @Query("""
+         SELECT p
+         FROM Property p
+         WHERE p.id = :propertyId
+           AND p.organization.id = :organizationId
+         """)
+ Optional<Property> findPropertyAccessibleToOwner(
+         @Param("propertyId") Long propertyId,
+         @Param("organizationId") Long organizationId);
 }
