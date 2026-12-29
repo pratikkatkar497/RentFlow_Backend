@@ -1,4 +1,4 @@
-name: RentFlow CI/CD
+name: RentFlow CI/CD workflow
 
 on:
   push:
