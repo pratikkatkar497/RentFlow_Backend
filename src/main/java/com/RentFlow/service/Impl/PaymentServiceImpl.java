@@ -1,10 +1,16 @@
 package com.RentFlow.service.Impl;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.modelmapper.ModelMapper;
@@ -26,15 +32,25 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import com.RentFlow.dto.request.CreatePaymentRequestDTO;
 import com.RentFlow.dto.request.GeneratePaymentRequestDTO;
 import com.RentFlow.dto.request.MarkPaymentPaidRequestDTO;
+import com.RentFlow.dto.request.RejectUpiPaymentRequestDTO;
+import com.RentFlow.dto.request.SubmitUpiUtrRequestDTO;
 import com.RentFlow.dto.request.UpdatePaymentRequestDTO;
+import com.RentFlow.dto.request.VerifyUpiPaymentRequestDTO;
+import com.RentFlow.dto.response.OwnerUpiVerificationResponseDTO;
 import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.dto.response.PaymentResponseDTO;
+import com.RentFlow.dto.response.UpiPaymentRequestResponseDTO;
+import com.RentFlow.dto.response.UpiUtrHistoryResponseDTO;
+import com.RentFlow.dto.response.UpiUtrSubmissionResponseDTO;
 import com.RentFlow.entity.Lease;
+import com.RentFlow.entity.OrganizationPaymentSetting;
 import com.RentFlow.entity.Payment;
 import com.RentFlow.entity.Property;
 import com.RentFlow.entity.Tenant;
 import com.RentFlow.entity.Unit;
 import com.RentFlow.entity.UnitOwnership;
+import com.RentFlow.entity.UpiPaymentRequest;
+import com.RentFlow.entity.UpiUtrSubmission;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.LeaseStatus;
 import com.RentFlow.enums.NotificationType;
@@ -46,11 +62,15 @@ import com.RentFlow.exception.AccessDeniedException;
 import com.RentFlow.exception.BadRequestException;
 import com.RentFlow.exception.ResourceNotFoundException;
 import com.RentFlow.repository.LeaseRepository;
+import com.RentFlow.repository.OrganizationPaymentSettingRepository;
 import com.RentFlow.repository.PaymentRepository;
 import com.RentFlow.repository.TenantRepository;
 import com.RentFlow.repository.UnitOwnershipRepository;
+import com.RentFlow.repository.UpiPaymentRequestRepository;
+import com.RentFlow.repository.UpiUtrSubmissionRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.PaymentService;
+import com.RentFlow.service.SubscriptionAccessScope;
 import com.RentFlow.specification.PaymentSpecification;
 
 @Service
@@ -66,13 +86,18 @@ public class PaymentServiceImpl
     private final ModelMapper modelMapper;
     private final NotificationOutboxService notificationOutboxService;
     private final PaymentCreationPersistenceService
-    
     paymentCreationPersistenceService;
+    private final OrganizationPaymentSettingRepository
+            organizationPaymentSettingRepository;
+    private final UpiPaymentRequestRepository
+            upiPaymentRequestRepository;
+    private final UpiQrCodeService upiQrCodeService;
+    private final SubscriptionAccessScopeService subscriptionAccessScopeService;
     private static final Logger log =
             LoggerFactory.getLogger(PaymentServiceImpl.class);
     private static final Logger logger =
             LoggerFactory.getLogger(PaymentServiceImpl.class);
-    
+    private final UpiUtrSubmissionRepository upiUtrSubmissionRepository;
 
     public PaymentServiceImpl(
             PaymentRepository paymentRepository,
@@ -82,7 +107,12 @@ public class PaymentServiceImpl
             UnitOwnershipRepository unitOwnershipRepository,
             ModelMapper modelMapper,
             NotificationOutboxService notificationOutboxService,
-            PaymentCreationPersistenceService paymentCreationPersistenceService) {
+            PaymentCreationPersistenceService paymentCreationPersistenceService,
+            OrganizationPaymentSettingRepository organizationPaymentSettingRepository,
+            UpiPaymentRequestRepository upiPaymentRequestRepository,
+            UpiQrCodeService upiQrCodeService,
+            SubscriptionAccessScopeService subscriptionAccessScopeService,
+            UpiUtrSubmissionRepository upiUtrSubmissionRepository) {
 
         this.paymentRepository = paymentRepository;
         this.leaseRepository = leaseRepository;
@@ -93,6 +123,13 @@ public class PaymentServiceImpl
         this.notificationOutboxService = notificationOutboxService;
         this.paymentCreationPersistenceService =
                 paymentCreationPersistenceService;
+        this.organizationPaymentSettingRepository =
+                organizationPaymentSettingRepository;
+        this.upiPaymentRequestRepository =
+                upiPaymentRequestRepository;
+        this.upiQrCodeService = upiQrCodeService;
+        this.subscriptionAccessScopeService = subscriptionAccessScopeService;
+        this.upiUtrSubmissionRepository = upiUtrSubmissionRepository;
     }
 
     // =========================================================
@@ -189,6 +226,7 @@ public class PaymentServiceImpl
             String gatewayPaymentId) {
 
         User currentUser = getCurrentUser();
+        validateTenantPaymentFeatureAccess(currentUser);
 
         Tenant tenant = tenantRepository
                 .findByEmail(currentUser.getEmail())
@@ -274,6 +312,151 @@ public class PaymentServiceImpl
     }
     
     // =========================================================
+    // TENANT - GENERATE OR RETRIEVE UPI PAYMENT REQUEST
+    // =========================================================
+
+    @Override
+    public UpiPaymentRequestResponseDTO generateUpiPaymentRequest(
+            Long paymentId) {
+
+        User currentUser = getCurrentUser();
+        validateTenantPaymentFeatureAccess(currentUser);
+
+        Tenant tenant = tenantRepository
+                .findByEmail(currentUser.getEmail())
+                .orElseThrow(() -> new AccessDeniedException(
+                        "Only a tenant can generate a UPI payment request"));
+
+        // Lock the payment so concurrent requests cannot create duplicate
+        // UPI request records for the same payment.
+        Payment payment = paymentRepository
+                .findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Payment not found"));
+
+        if (payment.getLease() == null
+                || payment.getLease().getTenant() == null
+                || !payment.getLease().getTenant().getId()
+                        .equals(tenant.getId())) {
+            throw new AccessDeniedException(
+                    "You cannot generate a UPI request for another tenant's payment");
+        }
+
+        if (payment.getStatus() != PaymentStatus.PENDING
+                && payment.getStatus() != PaymentStatus.OVERDUE) {
+            throw new BadRequestException(
+                    "UPI payment is available only for pending or overdue payments");
+        }
+
+        if (payment.getAmount() == null
+                || payment.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BadRequestException("Invalid payment amount");
+        }
+
+        // Reuse the same request/reference if the tenant asks again.
+        Optional<UpiPaymentRequest> existingRequest =
+                upiPaymentRequestRepository.findByPayment(payment);
+
+        if (existingRequest.isPresent()) {
+            return buildUpiPaymentResponse(existingRequest.get());
+        }
+
+        Unit unit = payment.getLease().getUnit();
+        if (unit == null) {
+            throw new ResourceNotFoundException(
+                    "Unit associated with payment not found");
+        }
+
+        // UnitOwnership is authoritative. Never resolve the payee through
+        // Property.owner because units can be managed by different orgs.
+        UnitOwnership ownership = unitOwnershipRepository
+                .findByUnitAndStatus(unit, UnitOwnershipStatus.ACTIVE)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Active unit ownership not found"));
+
+        if (ownership.getOrganization() == null
+                || ownership.getOrganization().getId() == null) {
+            throw new BadRequestException(
+                    "Active unit ownership has no organization configured");
+        }
+
+        OrganizationPaymentSetting settings =
+                organizationPaymentSettingRepository
+                        .findByOrganizationId(
+                                ownership.getOrganization().getId())
+                        .orElseThrow(() -> new BadRequestException(
+                                "Owner has not configured UPI payment settings"));
+
+        if (!settings.isEnabled()) {
+            throw new BadRequestException(
+                    "UPI payments are currently disabled by the owner");
+        }
+
+        if (settings.getUpiId() == null
+                || settings.getUpiId().trim().isEmpty()
+                || settings.getPayeeName() == null
+                || settings.getPayeeName().trim().isEmpty()) {
+            throw new BadRequestException(
+                    "Owner UPI payment settings are incomplete");
+        }
+
+        // This is a generated payment-request reference, not a UTR.
+        String reference = "RFUPI" + UUID.randomUUID()
+                .toString()
+                .replace("-", "")
+                .substring(0, 20)
+                .toUpperCase();
+
+        UpiPaymentRequest request = new UpiPaymentRequest();
+        request.setPayment(payment);
+        request.setTransactionReference(reference);
+        request.setAmount(payment.getAmount());
+        request.setPayeeName(settings.getPayeeName().trim());
+        request.setUpiId(settings.getUpiId().trim());
+
+        // The payment row lock serializes requests for this payment;
+        // the unique payment_id constraint is an additional database guard.
+        UpiPaymentRequest savedRequest =
+                upiPaymentRequestRepository.saveAndFlush(request);
+
+        return buildUpiPaymentResponse(savedRequest);
+    }
+
+    private UpiPaymentRequestResponseDTO buildUpiPaymentResponse(
+            UpiPaymentRequest request) {
+
+        String amount = request.getAmount()
+                .setScale(2, RoundingMode.HALF_UP)
+                .toPlainString();
+
+        String upiPaymentLink = "upi://pay"
+                + "?pa=" + URLEncoder.encode(
+                        request.getUpiId(), StandardCharsets.UTF_8)
+                + "&pn=" + URLEncoder.encode(
+                        request.getPayeeName(), StandardCharsets.UTF_8)
+                + "&tr=" + URLEncoder.encode(
+                        request.getTransactionReference(), StandardCharsets.UTF_8)
+                + "&am=" + amount
+                + "&cu=INR"
+                + "&tn=" + URLEncoder.encode(
+                        "RentFlow payment " + request.getPayment().getId(),
+                        StandardCharsets.UTF_8);
+
+        UpiPaymentRequestResponseDTO response =
+                new UpiPaymentRequestResponseDTO();
+        response.setPaymentId(request.getPayment().getId());
+        response.setAmount(request.getAmount());
+        response.setPayeeName(request.getPayeeName());
+        response.setUpiId(request.getUpiId());
+        response.setTransactionReference(request.getTransactionReference());
+        response.setUpiPaymentLink(upiPaymentLink);
+        response.setQrCodeBase64(
+                upiQrCodeService.generateQrCodeBase64(upiPaymentLink));
+
+        return response;
+    }
+
+    // =========================================================
     // LEASE PROPERTY
     // =========================================================
 
@@ -312,6 +495,110 @@ public class PaymentServiceImpl
     // Payment
     //
     // =========================================================
+
+    /**
+     * Owner payment activity is a paid-plan feature. An owner whose paid
+     * subscription has expired must not access payment records or payment
+     * management APIs, even when a payment ID is known directly. Tenant
+     * payment flows are intentionally not routed through this check.
+     */
+    private void validateOwnerPaymentFeatureAccess(User currentUser) {
+
+        if (currentUser == null
+                || currentUser.getOrganization() == null
+                || currentUser.getOrganization().getId() == null) {
+            throw new AccessDeniedException(
+                    "User is not associated with an organization");
+        }
+
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        currentUser.getOrganization().getId());
+
+        if (scope != null && scope.isRestricted()) {
+            throw new AccessDeniedException(
+                    "Payment features are unavailable on the current FREE plan. "
+                            + "Renew or upgrade your subscription to access payment activity.");
+        }
+    }
+
+    /**
+     * Tenant payment features follow the subscription of the tenant's own
+     * organization. This blocks tenants belonging to an organization whose
+     * paid subscription has expired, without affecting tenants in other
+     * organizations or organizations that are on the normal FREE plan.
+     */
+    /**
+     * Tenant payment access is controlled by the organization
+     * actively managing the tenant's assigned unit.
+     *
+     * UnitOwnership is authoritative. Do not rely on the
+     * tenant user's organization or Property.owner.
+     */
+    private void validateTenantPaymentFeatureAccess(User currentUser) {
+
+        if (currentUser == null) {
+            throw new AccessDeniedException(
+                    "User is not authenticated");
+        }
+
+        Tenant tenant = tenantRepository
+                .findByUser(currentUser)
+                .orElseThrow(() -> new AccessDeniedException(
+                        "Tenant profile could not be found"));
+
+        Unit tenantUnit = tenant.getUnit();
+
+        if (tenantUnit == null || tenantUnit.getId() == null) {
+            throw new AccessDeniedException(
+                    "Tenant is not assigned to a valid unit");
+        }
+
+        Property unitProperty = tenantUnit.getProperty();
+
+        if (unitProperty == null || unitProperty.getId() == null) {
+            throw new AccessDeniedException(
+                    "Tenant unit is not associated with a valid property");
+        }
+
+        if (tenant.getProperty() == null
+                || tenant.getProperty().getId() == null
+                || !tenant.getProperty().getId().equals(
+                        unitProperty.getId())) {
+            throw new AccessDeniedException(
+                    "Tenant property and assigned unit do not match");
+        }
+
+        UnitOwnership ownership = unitOwnershipRepository
+                .findByUnitAndStatus(
+                        tenantUnit,
+                        UnitOwnershipStatus.ACTIVE)
+                .orElseThrow(() -> new AccessDeniedException(
+                        "No active organization manages the tenant's unit"));
+
+        if (ownership.getOrganization() == null
+                || ownership.getOrganization().getId() == null
+                || ownership.getUnit() == null
+                || !ownership.getUnit().getId().equals(
+                        tenantUnit.getId())) {
+            throw new AccessDeniedException(
+                    "Invalid active unit ownership configuration");
+        }
+
+        Long managingOrganizationId =
+                ownership.getOrganization().getId();
+
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        managingOrganizationId);
+
+        if (scope != null && scope.isRestricted()) {
+            throw new AccessDeniedException(
+                    "Payment features are unavailable because the "
+                    + "property owner's paid subscription has expired. "
+                    + "Please contact the property owner.");
+        }
+    }
 
     private void validatePaymentAccess(
             Payment payment,
@@ -356,6 +643,8 @@ public class PaymentServiceImpl
             throw new AccessDeniedException(
                     "User is not associated with an organization");
         }
+
+        validateOwnerPaymentFeatureAccess(currentUser);
 
         UnitOwnership ownership =
                 unitOwnershipRepository
@@ -684,7 +973,6 @@ public class PaymentServiceImpl
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
     public PageResponseDTO<PaymentResponseDTO>
     getAllPayments(
             int page,
@@ -695,6 +983,8 @@ public class PaymentServiceImpl
 
         User currentUser =
                 getCurrentUser();
+
+        validateOwnerPaymentFeatureAccess(currentUser);
 
         Pageable pageable =
                 createPageable(
@@ -723,7 +1013,6 @@ public class PaymentServiceImpl
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
     public PaymentResponseDTO getPaymentById(
             Long paymentId) {
 
@@ -876,6 +1165,7 @@ public class PaymentServiceImpl
 
         User currentUser =
                 getCurrentUser();
+        validateTenantPaymentFeatureAccess(currentUser);
 
         Tenant tenant =
                 tenantRepository
@@ -928,6 +1218,7 @@ public class PaymentServiceImpl
 
         User currentUser =
                 getCurrentUser();
+        validateTenantPaymentFeatureAccess(currentUser);
 
         Tenant tenant =
                 tenantRepository
@@ -1708,7 +1999,6 @@ private void notifyPaymentReceived(Payment payment) {
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
     public PageResponseDTO<PaymentResponseDTO>
     getPaymentsByStatus(
             PaymentStatus status,
@@ -1719,6 +2009,8 @@ private void notifyPaymentReceived(Payment payment) {
 
         User currentUser =
                 getCurrentUser();
+
+        validateOwnerPaymentFeatureAccess(currentUser);
 
         Pageable pageable =
                 createPageable(
@@ -1741,6 +2033,399 @@ private void notifyPaymentReceived(Payment payment) {
         return convertToPageResponse(
                 paymentPage);
     }
+    
+    
+ // =========================================================
+ // TENANT - SUBMIT UPI UTR
+ // =========================================================
+
+ @Override
+ public UpiUtrSubmissionResponseDTO submitUpiUtr(
+         Long paymentId,
+         SubmitUpiUtrRequestDTO request) {
+
+     User currentUser = getCurrentUser();
+     validateTenantPaymentFeatureAccess(currentUser);
+
+     Tenant tenant = tenantRepository
+             .findByEmail(currentUser.getEmail())
+             .orElseThrow(() -> new AccessDeniedException(
+                     "Only a tenant can submit a UPI transaction reference"));
+
+     Payment payment = paymentRepository
+             .findByIdForUpdate(paymentId)
+             .orElseThrow(() -> new ResourceNotFoundException(
+                     "Payment not found"));
+
+     if (payment.getLease() == null
+             || payment.getLease().getTenant() == null
+             || !tenant.getId().equals(
+                     payment.getLease().getTenant().getId())) {
+         throw new AccessDeniedException(
+                 "You cannot submit a UTR for another tenant's payment");
+     }
+
+     if (payment.getStatus() != PaymentStatus.PENDING
+             && payment.getStatus() != PaymentStatus.OVERDUE) {
+         throw new BadRequestException(
+                 "UTR can be submitted only for pending or overdue payments");
+     }
+
+     String utr = normalizeTransactionReference(
+             request == null ? null : request.getUtr());
+
+     if (utr == null) {
+         throw new BadRequestException("UTR number is required");
+     }
+
+     if (utr.length() > 60) {
+         throw new BadRequestException(
+                 "UTR cannot exceed 60 characters");
+     }
+
+     UpiPaymentRequest upiRequest = upiPaymentRequestRepository
+             .findByPayment(payment)
+             .orElseThrow(() -> new BadRequestException(
+                     "Generate the UPI payment request before submitting a UTR"));
+
+     List<UpiUtrSubmission> previousSubmissions =
+             upiUtrSubmissionRepository
+                     .findAllByUpiPaymentRequestOrderByCreatedAtDesc(
+                             upiRequest);
+
+     if (!previousSubmissions.isEmpty()
+             && "PENDING_VERIFICATION".equalsIgnoreCase(
+                     previousSubmissions.get(0).getStatus())) {
+         throw new BadRequestException(
+                 "Your previous UTR is still awaiting owner verification");
+     }
+
+     if (upiUtrSubmissionRepository.existsByUtrIgnoreCase(utr)
+             || upiPaymentRequestRepository.existsBySubmittedUtrIgnoreCase(utr)) {
+         throw new BadRequestException(
+                 "This UTR has already been submitted");
+     }
+
+     LocalDateTime submittedAt = LocalDateTime.now();
+
+     UpiUtrSubmission submission = new UpiUtrSubmission();
+     submission.setUpiPaymentRequest(upiRequest);
+     submission.setUtr(utr);
+     submission.setStatus("PENDING_VERIFICATION");
+     submission.setRejectionReason(null);
+     submission.setReviewedBy(null);
+     submission.setReviewedAt(null);
+
+     UpiUtrSubmission savedSubmission =
+             upiUtrSubmissionRepository.saveAndFlush(submission);
+
+     upiRequest.setSubmittedUtr(utr);
+     upiRequest.setUtrSubmittedAt(submittedAt);
+     upiPaymentRequestRepository.save(upiRequest);
+
+     UpiUtrSubmissionResponseDTO response =
+             new UpiUtrSubmissionResponseDTO();
+
+     response.setPaymentId(payment.getId());
+     response.setGeneratedReference(
+             upiRequest.getTransactionReference());
+     response.setUtr(savedSubmission.getUtr());
+     response.setSubmittedAt(submittedAt);
+     response.setVerificationStatus(savedSubmission.getStatus());
+
+     return response;
+ }
+
+
+ // =========================================================
+ // TENANT - GET UPI UTR SUBMISSION HISTORY
+ // =========================================================
+
+ @Override
+ @Transactional(readOnly = true)
+ public List<UpiUtrHistoryResponseDTO> getMyUpiUtrHistory(
+         Long paymentId) {
+
+     User currentUser = getCurrentUser();
+     validateTenantPaymentFeatureAccess(currentUser);
+
+     Tenant tenant = tenantRepository
+             .findByEmail(currentUser.getEmail())
+             .orElseThrow(() -> new AccessDeniedException(
+                     "Only a tenant can view UPI submission history"));
+
+     Payment payment = paymentRepository.findById(paymentId)
+             .orElseThrow(() -> new ResourceNotFoundException(
+                     "Payment not found"));
+
+     if (payment.getLease() == null
+             || payment.getLease().getTenant() == null
+             || !tenant.getId().equals(
+                     payment.getLease().getTenant().getId())) {
+         throw new AccessDeniedException(
+                 "You cannot view another tenant's UPI submission history");
+     }
+
+     Optional<UpiPaymentRequest> optionalRequest =
+             upiPaymentRequestRepository.findByPayment(payment);
+
+     if (!optionalRequest.isPresent()) {
+         return new ArrayList<>();
+     }
+
+     List<UpiUtrHistoryResponseDTO> history = new ArrayList<>();
+
+     List<UpiUtrSubmission> submissions =
+             upiUtrSubmissionRepository
+                     .findAllByUpiPaymentRequestOrderByCreatedAtDesc(
+                             optionalRequest.get());
+
+     for (UpiUtrSubmission submission : submissions) {
+
+         UpiUtrHistoryResponseDTO item =
+                 new UpiUtrHistoryResponseDTO();
+
+         item.setPaymentId(payment.getId());
+         item.setUtr(submission.getUtr());
+         item.setStatus(submission.getStatus());
+         item.setRejectionReason(submission.getRejectionReason());
+         item.setSubmittedAt(submission.getCreatedAt());
+         item.setReviewedAt(submission.getReviewedAt());
+
+         history.add(item);
+     }
+
+     return history;
+ }
+
+
+ // =========================================================
+ // OWNER - GET PENDING UPI VERIFICATIONS
+ // =========================================================
+
+
+@Override
+@Transactional(readOnly = true)
+public List<OwnerUpiVerificationResponseDTO> getPendingUpiVerifications() {
+
+    User currentUser = getCurrentUser();
+    validateOwnerPaymentFeatureAccess(currentUser);
+
+    List<OwnerUpiVerificationResponseDTO> result = new ArrayList<>();
+
+    List<UpiUtrSubmission> submissions =
+            upiUtrSubmissionRepository
+                    .findAllByStatusOrderByCreatedAtDesc(
+                            "PENDING_VERIFICATION");
+
+    for (UpiUtrSubmission submission : submissions) {
+
+        UpiPaymentRequest upiRequest =
+                submission.getUpiPaymentRequest();
+
+        Payment payment = upiRequest == null
+                ? null
+                : upiRequest.getPayment();
+
+        if (payment == null
+                || payment.getLease() == null
+                || payment.getLease().getUnit() == null) {
+            continue;
+        }
+
+        Unit unit = payment.getLease().getUnit();
+
+        Optional<UnitOwnership> ownership =
+                unitOwnershipRepository.findByUnitAndUserAndStatus(
+                        unit,
+                        currentUser,
+                        UnitOwnershipStatus.ACTIVE);
+
+        if (!ownership.isPresent()
+                || ownership.get().getOrganization() == null
+                || currentUser.getOrganization() == null
+                || !ownership.get().getOrganization().getId().equals(
+                        currentUser.getOrganization().getId())) {
+            continue;
+        }
+
+        Lease lease = payment.getLease();
+        Tenant tenant = lease.getTenant();
+        Property property = getLeaseProperty(lease);
+
+        OwnerUpiVerificationResponseDTO item =
+                new OwnerUpiVerificationResponseDTO();
+
+        item.setPaymentId(payment.getId());
+        item.setAmount(payment.getAmount());
+        item.setDueDate(payment.getDueDate());
+        item.setPaymentStatus(payment.getStatus());
+
+        item.setGeneratedReference(
+                upiRequest.getTransactionReference());
+
+        item.setSubmittedUtr(submission.getUtr());
+        item.setUtrSubmittedAt(submission.getCreatedAt());
+
+        if (tenant != null) {
+            item.setTenantName(
+                    (tenant.getFirstName() == null ? "" : tenant.getFirstName())
+                    + " "
+                    + (tenant.getLastName() == null ? "" : tenant.getLastName())
+            );
+        }
+
+        if (property != null) {
+            item.setPropertyName(property.getPropertyName());
+        }
+
+        result.add(item);
+    }
+
+    return result;
+}
+
+
+ // =========================================================
+ // OWNER - VERIFY UPI PAYMENT
+ // =========================================================
+
+ @Override
+ public PaymentResponseDTO verifyUpiPayment(
+         Long paymentId,
+         VerifyUpiPaymentRequestDTO request) {
+
+     User currentUser = getCurrentUser();
+
+     Payment payment = paymentRepository
+             .findByIdForUpdate(paymentId)
+             .orElseThrow(() -> new ResourceNotFoundException(
+                     "Payment not found"));
+
+     if (payment.getLease() == null
+             || payment.getLease().getUnit() == null) {
+         throw new ResourceNotFoundException(
+                 "Payment ownership information not found");
+     }
+
+     validateUnitOwnership(
+             payment.getLease().getUnit(),
+             currentUser);
+
+     if (request == null
+             || !Boolean.TRUE.equals(request.getConfirmReceived())) {
+         throw new BadRequestException(
+                 "Confirm that the UPI payment was actually received");
+     }
+
+     if (payment.getStatus() != PaymentStatus.PENDING
+             && payment.getStatus() != PaymentStatus.OVERDUE) {
+         throw new BadRequestException(
+                 "Only pending or overdue payments can be verified");
+     }
+
+     UpiPaymentRequest upiRequest =
+             upiPaymentRequestRepository
+                     .findByPayment(payment)
+                     .orElseThrow(() -> new ResourceNotFoundException(
+                             "UPI payment request not found"));
+
+     UpiUtrSubmission submission =
+             upiUtrSubmissionRepository
+                     .findFirstByUpiPaymentRequestAndStatusOrderByCreatedAtDesc(
+                             upiRequest,
+                             "PENDING_VERIFICATION")
+                     .orElseThrow(() -> new BadRequestException(
+                             "No pending UTR submission exists for this payment"));
+
+     payment.setStatus(PaymentStatus.PAID);
+     payment.setPaymentDate(LocalDate.now());
+     payment.setPaymentMethod(PaymentMethod.UPI);
+     payment.setTransactionReference(submission.getUtr());
+
+     Payment savedPayment = paymentRepository.save(payment);
+
+     submission.setStatus("VERIFIED");
+     submission.setReviewedBy(currentUser);
+     submission.setReviewedAt(LocalDateTime.now());
+
+     upiUtrSubmissionRepository.save(submission);
+
+     runAfterCommit(
+             savedPayment.getId(),
+             "PAYMENT_RECEIVED",
+             () -> notifyPaymentReceived(savedPayment));
+
+     return convertToResponse(savedPayment);
+ }
+
+
+ // =========================================================
+ // OWNER - REJECT UPI PAYMENT
+ // =========================================================
+
+ @Override
+ public void rejectUpiPayment(
+         Long paymentId,
+         RejectUpiPaymentRequestDTO request) {
+
+     User currentUser = getCurrentUser();
+
+     Payment payment = paymentRepository
+             .findByIdForUpdate(paymentId)
+             .orElseThrow(() -> new ResourceNotFoundException(
+                     "Payment not found"));
+
+     if (payment.getLease() == null
+             || payment.getLease().getUnit() == null) {
+         throw new ResourceNotFoundException(
+                 "Payment ownership information not found");
+     }
+
+     validateUnitOwnership(
+             payment.getLease().getUnit(),
+             currentUser);
+
+     String reason = request == null || request.getReason() == null
+             ? null : request.getReason().trim();
+
+     if (reason == null || reason.isEmpty()) {
+         throw new BadRequestException(
+                 "Please provide a rejection reason");
+     }
+
+     if (reason.length() > 500) {
+         throw new BadRequestException(
+                 "Rejection reason cannot exceed 500 characters");
+     }
+
+     if (payment.getStatus() != PaymentStatus.PENDING
+             && payment.getStatus() != PaymentStatus.OVERDUE) {
+         throw new BadRequestException(
+                 "Only pending or overdue payments can have a UTR rejected");
+     }
+
+     UpiPaymentRequest upiRequest =
+             upiPaymentRequestRepository
+                     .findByPayment(payment)
+                     .orElseThrow(() -> new ResourceNotFoundException(
+                             "UPI payment request not found"));
+
+     UpiUtrSubmission submission =
+             upiUtrSubmissionRepository
+                     .findFirstByUpiPaymentRequestAndStatusOrderByCreatedAtDesc(
+                             upiRequest,
+                             "PENDING_VERIFICATION")
+                     .orElseThrow(() -> new BadRequestException(
+                             "No pending UTR submission exists for this payment"));
+
+     submission.setStatus("REJECTED");
+     submission.setRejectionReason(reason);
+     submission.setReviewedBy(currentUser);
+     submission.setReviewedAt(LocalDateTime.now());
+
+     upiUtrSubmissionRepository.save(submission);
+ }
 
     // =========================================================
     // ENTITY → RESPONSE DTO

@@ -130,6 +130,8 @@ public interface PaymentRepository
 
     List<Payment> findByLease_Unit_Owner(User owner);
     
+    
+    
     List<Payment> findByLease_Unit_OwnerAndDueDateBetween(
             User owner, LocalDate startDate, LocalDate endDate);
 
