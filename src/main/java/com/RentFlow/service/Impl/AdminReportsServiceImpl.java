@@ -21,11 +21,9 @@ import com.RentFlow.entity.Organization;
 import com.RentFlow.entity.Subscription;
 import com.RentFlow.entity.User;
 import com.RentFlow.enums.OrganizationStatus;
-import com.RentFlow.enums.PropertyAccessRequestStatus;
 import com.RentFlow.enums.RoleType;
 import com.RentFlow.enums.SubscriptionStatus;
 import com.RentFlow.repository.OrganizationRepository;
-import com.RentFlow.repository.PropertyAccessRequestRepository;
 import com.RentFlow.repository.SubscriptionRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.service.AdminReportsService;
@@ -37,7 +35,6 @@ public class AdminReportsServiceImpl implements AdminReportsService {
     private final OrganizationRepository organizationRepository;
     private final UserRepository userRepository;
     private final SubscriptionRepository subscriptionRepository;
-    private final PropertyAccessRequestRepository propertyAccessRequestRepository;
 
     private static final DateTimeFormatter MONTH_FORMAT =
             DateTimeFormatter.ofPattern("yyyy-MM");
@@ -45,14 +42,11 @@ public class AdminReportsServiceImpl implements AdminReportsService {
     public AdminReportsServiceImpl(
             OrganizationRepository organizationRepository,
             UserRepository userRepository,
-            SubscriptionRepository subscriptionRepository,
-            PropertyAccessRequestRepository propertyAccessRequestRepository) {
+            SubscriptionRepository subscriptionRepository) {
 
         this.organizationRepository = organizationRepository;
         this.userRepository = userRepository;
         this.subscriptionRepository = subscriptionRepository;
-        this.propertyAccessRequestRepository =
-                propertyAccessRequestRepository;
     }
 
     @Override
@@ -60,55 +54,23 @@ public class AdminReportsServiceImpl implements AdminReportsService {
             LocalDate startDate,
             LocalDate endDate) {
 
-        if (startDate == null || endDate == null) {
-            throw new IllegalArgumentException(
-                    "Start date and end date are required.");
-        }
+        LocalDateTime start =
+                startDate.atStartOfDay();
 
-        if (startDate.isAfter(endDate)) {
-            throw new IllegalArgumentException(
-                    "Start date cannot be after end date.");
-        }
+        LocalDateTime end =
+                endDate.plusDays(1).atStartOfDay().minusNanos(1);
 
-        LocalDateTime start = startDate.atStartOfDay();
+        List<Organization> organizations =
+                organizationRepository.findByCreatedAtBetween(start, end);
 
-        LocalDateTime end = endDate
-                .plusDays(1)
-                .atStartOfDay()
-                .minusNanos(1);
-
-        /*
-         * PLATFORM-WIDE DATA
-         *
-         * Summary cards and status charts show all existing
-         * organizations, owners and subscriptions.
-         *
-         * They are not restricted by the selected date range.
-         */
-        List<Organization> allOrganizations =
-                organizationRepository.findAllByOrderByIdDesc();
-
-        List<User> allOwners =
-                userRepository.findByRole_NameOrderByIdDesc(
-                        RoleType.OWNER);
-
-        List<Subscription> allSubscriptions =
-                subscriptionRepository.findAllByOrderByIdDesc();
-
-        /*
-         * PERIOD-BASED REGISTRATION DATA
-         *
-         * Only registration trend charts use the selected dates.
-         */
-        List<Organization> periodOrganizations =
-                organizationRepository.findByCreatedAtBetween(
-                        start, end);
-
-        List<User> periodOwners =
+        List<User> owners =
                 userRepository.findByRole_NameAndCreatedAtBetween(
                         RoleType.OWNER,
                         start,
                         end);
+
+        List<Subscription> subscriptions =
+                subscriptionRepository.findByCreatedAtBetween(start, end);
 
         AdminReportsResponseDTO response =
                 new AdminReportsResponseDTO();
@@ -116,20 +78,13 @@ public class AdminReportsServiceImpl implements AdminReportsService {
         response.setStartDate(startDate);
         response.setEndDate(endDate);
 
-        populateOrganizationReport(
-                response, allOrganizations);
-
-        populateOwnerReport(
-                response, allOwners);
-
-        populateSubscriptionReport(
-                response, allSubscriptions);
-
-        populatePropertyAccessRequestReport(response);
+        populateOrganizationReport(response, organizations);
+        populateOwnerReport(response, owners);
+        populateSubscriptionReport(response, subscriptions);
 
         response.setMonthlyOrganizationRegistrations(
                 buildMonthlyCounts(
-                        periodOrganizations.stream()
+                        organizations.stream()
                                 .map(Organization::getCreatedAt)
                                 .filter(date -> date != null)
                                 .map(YearMonth::from)
@@ -139,7 +94,7 @@ public class AdminReportsServiceImpl implements AdminReportsService {
 
         response.setMonthlyOwnerRegistrations(
                 buildMonthlyCounts(
-                        periodOwners.stream()
+                        owners.stream()
                                 .map(User::getCreatedAt)
                                 .filter(date -> date != null)
                                 .map(YearMonth::from)
@@ -206,12 +161,9 @@ public class AdminReportsServiceImpl implements AdminReportsService {
 
         response.setTotalSubscriptions(subscriptions.size());
 
-        Map<String, Long> statusCounts =
-                new LinkedHashMap<>();
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
 
-        for (SubscriptionStatus status :
-                SubscriptionStatus.values()) {
-
+        for (SubscriptionStatus status : SubscriptionStatus.values()) {
             long count = subscriptions.stream()
                     .filter(subscription ->
                             subscription.getStatus() == status)
@@ -220,46 +172,16 @@ public class AdminReportsServiceImpl implements AdminReportsService {
             statusCounts.put(status.name(), count);
         }
 
-        Map<String, Long> planCounts =
-                subscriptions.stream()
-                        .filter(subscription ->
-                                subscription.getPlan() != null)
-                        .collect(Collectors.groupingBy(
-                                subscription ->
-                                        subscription.getPlan().getName(),
-                                TreeMap::new,
-                                Collectors.counting()));
+        Map<String, Long> planCounts = subscriptions.stream()
+                .filter(subscription -> subscription.getPlan() != null)
+                .collect(Collectors.groupingBy(
+                        subscription ->
+                                subscription.getPlan().getName(),
+                        TreeMap::new,
+                        Collectors.counting()));
 
         response.setSubscriptionsByStatus(statusCounts);
         response.setSubscriptionsByPlan(planCounts);
-    }
-
-    private void populatePropertyAccessRequestReport(
-            AdminReportsResponseDTO response) {
-
-        long pending =
-                propertyAccessRequestRepository.countByStatus(
-                        PropertyAccessRequestStatus.PENDING);
-
-        long approved =
-                propertyAccessRequestRepository.countByStatus(
-                        PropertyAccessRequestStatus.APPROVED);
-
-        long rejected =
-                propertyAccessRequestRepository.countByStatus(
-                        PropertyAccessRequestStatus.REJECTED);
-
-        long cancelled =
-                propertyAccessRequestRepository.countByStatus(
-                        PropertyAccessRequestStatus.CANCELLED);
-
-        response.setPendingPropertyAccessRequests(pending);
-        response.setApprovedPropertyAccessRequests(approved);
-        response.setRejectedPropertyAccessRequests(rejected);
-        response.setCancelledPropertyAccessRequests(cancelled);
-
-        response.setTotalPropertyAccessRequests(
-                pending + approved + rejected + cancelled);
     }
 
     private List<MonthlyCount> buildMonthlyCounts(
@@ -267,8 +189,7 @@ public class AdminReportsServiceImpl implements AdminReportsService {
             LocalDate startDate,
             LocalDate endDate) {
 
-        Map<YearMonth, Long> counts =
-                new LinkedHashMap<>();
+        Map<YearMonth, Long> counts = new LinkedHashMap<>();
 
         YearMonth current = YearMonth.from(startDate);
         YearMonth last = YearMonth.from(endDate);
@@ -280,14 +201,11 @@ public class AdminReportsServiceImpl implements AdminReportsService {
 
         for (YearMonth month : registeredMonths) {
             if (counts.containsKey(month)) {
-                counts.put(
-                        month,
-                        counts.get(month) + 1);
+                counts.put(month, counts.get(month) + 1);
             }
         }
 
-        List<MonthlyCount> result =
-                new ArrayList<>();
+        List<MonthlyCount> result = new ArrayList<>();
 
         counts.forEach((month, count) ->
                 result.add(new MonthlyCount(

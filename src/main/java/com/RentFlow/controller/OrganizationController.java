@@ -1,9 +1,6 @@
-
 package com.RentFlow.controller;
 
 import java.util.List;
-
-import javax.validation.Valid;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,8 +12,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import javax.validation.Valid;
+
 import com.RentFlow.dto.request.OrganizationRequestDTO;
-import com.RentFlow.dto.response.OrganizationOverviewDTO;
 import com.RentFlow.dto.response.OrganizationResponseDTO;
 import com.RentFlow.response.ApiResponse;
 import com.RentFlow.service.OrganizationService;
@@ -29,121 +27,168 @@ public class OrganizationController {
 
     public OrganizationController(
             OrganizationService organizationService) {
+
         this.organizationService = organizationService;
     }
 
+    // =========================================================
+    // CREATE
+    // =========================================================
+
     @PostMapping
-    public ResponseEntity<ApiResponse<OrganizationResponseDTO>>
+    public ResponseEntity<
+            ApiResponse<OrganizationResponseDTO>>
             createOrganization(
-                    @Valid @RequestBody OrganizationRequestDTO request) {
+                    @Valid @RequestBody
+                    OrganizationRequestDTO request) {
 
         OrganizationResponseDTO data =
                 organizationService.createOrganization(request);
 
-        return ResponseEntity.ok(
+        ApiResponse<OrganizationResponseDTO> response =
                 new ApiResponse<>(
                         true,
                         "Organization created successfully",
-                        data));
+                        data
+                );
+
+        return ResponseEntity.ok(response);
     }
 
-    // ORGANIZATION 360 OVERVIEW
-    @GetMapping("/{id}/overview")
-    public ResponseEntity<ApiResponse<OrganizationOverviewDTO>>
-            getOrganizationOverview(@PathVariable Long id) {
-
-        OrganizationOverviewDTO data =
-                organizationService.getOrganizationOverview(id);
-
-        return ResponseEntity.ok(
-                new ApiResponse<>(
-                        true,
-                        "Organization overview fetched successfully",
-                        data));
-    }
+    // =========================================================
+    // GET ALL
+    // ACTIVE + INACTIVE
+    // =========================================================
 
     @GetMapping
-    public ResponseEntity<ApiResponse<List<OrganizationResponseDTO>>>
+    public ResponseEntity<
+            ApiResponse<List<OrganizationResponseDTO>>>
             getAllOrganizations() {
 
         List<OrganizationResponseDTO> data =
                 organizationService.getAllOrganizations();
 
-        return ResponseEntity.ok(
+        ApiResponse<List<OrganizationResponseDTO>> response =
                 new ApiResponse<>(
                         true,
                         "Organizations fetched successfully",
-                        data));
+                        data
+                );
+
+        return ResponseEntity.ok(response);
     }
 
+    // =========================================================
+    // GET BY ID
+    // =========================================================
+
     @GetMapping("/{id}")
-    public ResponseEntity<ApiResponse<OrganizationResponseDTO>>
-            getOrganizationById(@PathVariable Long id) {
+    public ResponseEntity<
+            ApiResponse<OrganizationResponseDTO>>
+            getOrganizationById(
+                    @PathVariable Long id) {
 
         OrganizationResponseDTO data =
                 organizationService.getOrganizationById(id);
 
-        return ResponseEntity.ok(
+        ApiResponse<OrganizationResponseDTO> response =
                 new ApiResponse<>(
                         true,
                         "Organization fetched successfully",
-                        data));
+                        data
+                );
+
+        return ResponseEntity.ok(response);
     }
 
+    // =========================================================
+    // UPDATE
+    // =========================================================
+
     @PutMapping("/{id}")
-    public ResponseEntity<ApiResponse<OrganizationResponseDTO>>
+    public ResponseEntity<
+            ApiResponse<OrganizationResponseDTO>>
             updateOrganization(
                     @PathVariable Long id,
-                    @Valid @RequestBody OrganizationRequestDTO request) {
+                    @Valid @RequestBody
+                    OrganizationRequestDTO request) {
 
         OrganizationResponseDTO data =
-                organizationService.updateOrganization(id, request);
+                organizationService.updateOrganization(
+                        id,
+                        request
+                );
 
-        return ResponseEntity.ok(
+        ApiResponse<OrganizationResponseDTO> response =
                 new ApiResponse<>(
                         true,
                         "Organization updated successfully",
-                        data));
+                        data
+                );
+
+        return ResponseEntity.ok(response);
     }
+
+    // =========================================================
+    // DEACTIVATE
+    // =========================================================
 
     @PatchMapping("/{id}/deactivate")
     public ResponseEntity<ApiResponse<String>>
-            deactivateOrganization(@PathVariable Long id) {
+            deactivateOrganization(
+                    @PathVariable Long id) {
 
         organizationService.deactivateOrganization(id);
 
-        return ResponseEntity.ok(
+        ApiResponse<String> response =
                 new ApiResponse<>(
                         true,
                         "Organization deactivated successfully",
-                        null));
+                        null
+                );
+
+        return ResponseEntity.ok(response);
     }
+
+    // =========================================================
+    // ACTIVATE
+    // =========================================================
 
     @PatchMapping("/{id}/activate")
     public ResponseEntity<ApiResponse<String>>
-            activateOrganization(@PathVariable Long id) {
+            activateOrganization(
+                    @PathVariable Long id) {
 
         organizationService.activateOrganization(id);
 
-        return ResponseEntity.ok(
+        ApiResponse<String> response =
                 new ApiResponse<>(
                         true,
                         "Organization activated successfully",
-                        null));
-    }
+                        null
+                );
 
+        return ResponseEntity.ok(response);
+    }
+    
     @PatchMapping("/{organizationId}/owner/{ownerId}")
     public ResponseEntity<ApiResponse<String>>
             assignOwner(
                     @PathVariable Long organizationId,
                     @PathVariable Long ownerId) {
 
-        organizationService.assignOwner(organizationId, ownerId);
+        organizationService.assignOwner(
+                organizationId,
+                ownerId);
 
-        return ResponseEntity.ok(
+        ApiResponse<String> response =
                 new ApiResponse<>(
                         true,
                         "Owner assigned successfully",
-                        null));
+                        null
+                );
+
+        return ResponseEntity.ok(response);
     }
+    
 }

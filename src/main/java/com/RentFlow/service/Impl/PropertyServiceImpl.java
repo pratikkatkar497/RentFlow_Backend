@@ -258,6 +258,10 @@ private String buildPhysicalIdentityKey(Property property) {
                             propertyId,
                             organizationId,
                             user.getId())
+            return propertyRepository
+                    .findByIdAndOrganizationId(
+                            propertyId,
+                            organizationId)
                     .orElseThrow(() ->
                             new ResourceNotFoundException(
                                     "Property not found"));
@@ -651,10 +655,10 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
 
             properties =
                     propertyRepository
-                            .findPropertiesAccessibleToOwner(
+                            .findByOrganizationId(
                                     organizationId,
-                                    currentUser.getId(),
                                     pageable);
+
         } else if (role == RoleType.MANAGER) {
 
             properties =
@@ -964,6 +968,11 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
         validatePropertySubscriptionAccess(
                 property,
                 organization.getId());
+        Property property =
+                getAuthorizedProperty(
+                        id,
+                        currentUser);
+
         // =========================================================
         // 4. DO NOT DELETE PROPERTY WITH TENANT HISTORY
         //
@@ -1253,28 +1262,12 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
     // RESPONSE WITHOUT SUMMARY
     // =========================================================
 
-    private PropertyResponseDTO convertToResponseWithoutSummary(
-            Property property) {
+    private PropertyResponseDTO
+            convertToResponseWithoutSummary(
+                    Property property) {
 
-        PropertyResponseDTO response =
-                modelMapper.map(
-                        property,
-                        PropertyResponseDTO.class);
-
-        User currentUser = getCurrentUser();
-
-        Organization currentOrganization =
-                getCurrentOrganization(currentUser);
-
-        boolean isOriginalOrganization =
-                property.getOrganization() != null
-                && currentOrganization.getId().equals(
-                        property.getOrganization().getId());
-
-        response.setCanManagePropertyMaster(
-                isOriginalOrganization
-                && getRole(currentUser) == RoleType.OWNER);
-
-        return response;
+        return modelMapper.map(
+                property,
+                PropertyResponseDTO.class);
     }
 }

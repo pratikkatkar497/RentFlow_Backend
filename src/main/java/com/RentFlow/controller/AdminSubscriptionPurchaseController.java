@@ -1,3 +1,4 @@
+
 package com.RentFlow.controller;
 
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ public class AdminSubscriptionPurchaseController {
 
     public AdminSubscriptionPurchaseController(
             AdminSubscriptionPurchaseService purchaseService) {
+
         this.purchaseService = purchaseService;
     }
 
@@ -27,19 +29,23 @@ public class AdminSubscriptionPurchaseController {
     public ResponseEntity<ApiResponse<
             PageResponseDTO<SubscriptionPurchaseHistoryDTO>>>
             getSubscriptionPurchaseHistory(
+
                     @RequestParam(defaultValue = "0") int page,
+
                     @RequestParam(defaultValue = "10") int size,
-                    @RequestParam(required = false) PaymentOrderStatus status,
-                    @RequestParam(required = false) String search,
-                    @RequestParam(required = false) Long organizationId) {
+
+                    @RequestParam(required = false)
+                    PaymentOrderStatus status,
+
+                    @RequestParam(required = false)
+                    String search) {
 
         PageResponseDTO<SubscriptionPurchaseHistoryDTO> result =
                 purchaseService.getSubscriptionPurchaseHistory(
                         page,
                         size,
                         status,
-                        search,
-                        organizationId);
+                        search);
 
         ApiResponse<PageResponseDTO<SubscriptionPurchaseHistoryDTO>>
                 response = new ApiResponse<>(

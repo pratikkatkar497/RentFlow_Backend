@@ -30,16 +30,10 @@ public interface PaymentOrderRepository
     boolean existsByPlan_Id(Long id);
 
     /*
-     * Common DTO projection.
+     * Super Admin: subscription purchase history.
      *
-     * The purchaser is used when available.
-     * Otherwise, the organization owner is used.
-     */
-
-    /*
-     * GLOBAL PURCHASE HISTORY
-     *
-     * Returns purchases from all organizations.
+     * Includes old records where purchaser is null.
+     * In those cases, the organization's owner is used.
      */
     @Query(
         value =
@@ -103,81 +97,7 @@ public interface PaymentOrderRepository
             + "OR LOWER(plan.name) LIKE LOWER(CONCAT('%', :search, '%'))"
             + ")"
     )
-    Page<SubscriptionPurchaseHistoryDTO> getGlobalSubscriptionPurchaseHistory(
-            @Param("status") PaymentOrderStatus status,
-            @Param("search") String search,
-            Pageable pageable);
-
-    /*
-     * ORGANIZATION-SPECIFIC PURCHASE HISTORY
-     *
-     * Explicitly filters by organization ID.
-     * No optional organization condition is used.
-     */
-    @Query(
-        value =
-            "SELECT new com.RentFlow.dto.response.SubscriptionPurchaseHistoryDTO("
-            + "p.id, "
-            + "COALESCE(purchaser.id, owner.id), "
-            + "CONCAT("
-            + "COALESCE(purchaser.firstName, owner.firstName), "
-            + "' ', "
-            + "COALESCE(purchaser.lastName, owner.lastName)"
-            + "), "
-            + "COALESCE(purchaser.email, owner.email), "
-            + "org.id, "
-            + "org.name, "
-            + "plan.id, "
-            + "plan.name, "
-            + "p.amount, "
-            + "p.currency, "
-            + "p.status, "
-            + "p.razorpayOrderId, "
-            + "p.razorpayPaymentId, "
-            + "p.createdAt, "
-            + "p.paidAt"
-            + ") "
-            + "FROM PaymentOrder p "
-            + "JOIN p.organization org "
-            + "JOIN p.plan plan "
-            + "LEFT JOIN p.purchaser purchaser "
-            + "LEFT JOIN org.owner owner "
-            + "WHERE org.id = :organizationId "
-            + "AND (:status IS NULL OR p.status = :status) "
-            + "AND ("
-            + ":search IS NULL "
-            + "OR LOWER(COALESCE(purchaser.firstName, owner.firstName)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(COALESCE(purchaser.lastName, owner.lastName)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(COALESCE(purchaser.email, owner.email)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(org.name) LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(plan.name) LIKE LOWER(CONCAT('%', :search, '%'))"
-            + ")",
-        countQuery =
-            "SELECT COUNT(p.id) "
-            + "FROM PaymentOrder p "
-            + "JOIN p.organization org "
-            + "JOIN p.plan plan "
-            + "LEFT JOIN p.purchaser purchaser "
-            + "LEFT JOIN org.owner owner "
-            + "WHERE org.id = :organizationId "
-            + "AND (:status IS NULL OR p.status = :status) "
-            + "AND ("
-            + ":search IS NULL "
-            + "OR LOWER(COALESCE(purchaser.firstName, owner.firstName)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(COALESCE(purchaser.lastName, owner.lastName)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(COALESCE(purchaser.email, owner.email)) "
-            + "LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(org.name) LIKE LOWER(CONCAT('%', :search, '%')) "
-            + "OR LOWER(plan.name) LIKE LOWER(CONCAT('%', :search, '%'))"
-            + ")"
-    )
-    Page<SubscriptionPurchaseHistoryDTO> getOrganizationSubscriptionPurchaseHistory(
-            @Param("organizationId") Long organizationId,
+    Page<SubscriptionPurchaseHistoryDTO> getSubscriptionPurchaseHistory(
             @Param("status") PaymentOrderStatus status,
             @Param("search") String search,
             Pageable pageable);

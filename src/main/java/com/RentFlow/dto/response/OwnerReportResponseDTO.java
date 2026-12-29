@@ -6,6 +6,7 @@ import java.time.LocalDate;
 
 public class OwnerReportResponseDTO {
 
+    // Report period
     private LocalDate startDate;
     private LocalDate endDate;
 
@@ -25,26 +26,11 @@ public class OwnerReportResponseDTO {
     private long terminatedLeases;
     private long upcomingExpirations;
 
-    // Existing aggregate financial fields (backward compatibility)
+    // Rent and payment statistics
     private BigDecimal monthlyRent = BigDecimal.ZERO;
     private BigDecimal paidAmount = BigDecimal.ZERO;
     private BigDecimal pendingAmount = BigDecimal.ZERO;
     private BigDecimal overdueAmount = BigDecimal.ZERO;
-
-    // RENT
-    private BigDecimal rentPaidAmount = BigDecimal.ZERO;
-    private BigDecimal rentPendingAmount = BigDecimal.ZERO;
-    private BigDecimal rentOverdueAmount = BigDecimal.ZERO;
-
-    // SECURITY_DEPOSIT
-    private BigDecimal securityDepositPaidAmount = BigDecimal.ZERO;
-    private BigDecimal securityDepositPendingAmount = BigDecimal.ZERO;
-    private BigDecimal securityDepositOverdueAmount = BigDecimal.ZERO;
-
-    // MAINTENANCE
-    private BigDecimal maintenancePaidAmount = BigDecimal.ZERO;
-    private BigDecimal maintenancePendingAmount = BigDecimal.ZERO;
-    private BigDecimal maintenanceOverdueAmount = BigDecimal.ZERO;
 
     public LocalDate getStartDate() {
         return startDate;
@@ -188,77 +174,5 @@ public class OwnerReportResponseDTO {
 
     public void setOverdueAmount(BigDecimal overdueAmount) {
         this.overdueAmount = overdueAmount;
-    }
-
-    public BigDecimal getRentPaidAmount() {
-        return rentPaidAmount;
-    }
-
-    public void setRentPaidAmount(BigDecimal rentPaidAmount) {
-        this.rentPaidAmount = rentPaidAmount;
-    }
-
-    public BigDecimal getRentPendingAmount() {
-        return rentPendingAmount;
-    }
-
-    public void setRentPendingAmount(BigDecimal rentPendingAmount) {
-        this.rentPendingAmount = rentPendingAmount;
-    }
-
-    public BigDecimal getRentOverdueAmount() {
-        return rentOverdueAmount;
-    }
-
-    public void setRentOverdueAmount(BigDecimal rentOverdueAmount) {
-        this.rentOverdueAmount = rentOverdueAmount;
-    }
-
-    public BigDecimal getSecurityDepositPaidAmount() {
-        return securityDepositPaidAmount;
-    }
-
-    public void setSecurityDepositPaidAmount(BigDecimal securityDepositPaidAmount) {
-        this.securityDepositPaidAmount = securityDepositPaidAmount;
-    }
-
-    public BigDecimal getSecurityDepositPendingAmount() {
-        return securityDepositPendingAmount;
-    }
-
-    public void setSecurityDepositPendingAmount(BigDecimal securityDepositPendingAmount) {
-        this.securityDepositPendingAmount = securityDepositPendingAmount;
-    }
-
-    public BigDecimal getSecurityDepositOverdueAmount() {
-        return securityDepositOverdueAmount;
-    }
-
-    public void setSecurityDepositOverdueAmount(BigDecimal securityDepositOverdueAmount) {
-        this.securityDepositOverdueAmount = securityDepositOverdueAmount;
-    }
-
-    public BigDecimal getMaintenancePaidAmount() {
-        return maintenancePaidAmount;
-    }
-
-    public void setMaintenancePaidAmount(BigDecimal maintenancePaidAmount) {
-        this.maintenancePaidAmount = maintenancePaidAmount;
-    }
-
-    public BigDecimal getMaintenancePendingAmount() {
-        return maintenancePendingAmount;
-    }
-
-    public void setMaintenancePendingAmount(BigDecimal maintenancePendingAmount) {
-        this.maintenancePendingAmount = maintenancePendingAmount;
-    }
-
-    public BigDecimal getMaintenanceOverdueAmount() {
-        return maintenanceOverdueAmount;
-    }
-
-    public void setMaintenanceOverdueAmount(BigDecimal maintenanceOverdueAmount) {
-        this.maintenanceOverdueAmount = maintenanceOverdueAmount;
     }
 }

@@ -23,6 +23,7 @@ public class AdminSubscriptionPurchaseServiceImpl
 
     public AdminSubscriptionPurchaseServiceImpl(
             PaymentOrderRepository paymentOrderRepository) {
+
         this.paymentOrderRepository = paymentOrderRepository;
     }
 
@@ -32,58 +33,25 @@ public class AdminSubscriptionPurchaseServiceImpl
                     int page,
                     int size,
                     PaymentOrderStatus status,
-                    String search,
-                    Long organizationId) {
+                    String search) {
 
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 100);
 
-        String searchValue =
-                search == null || search.trim().isEmpty()
-                        ? null
-                        : search.trim();
+        String searchValue = search == null || search.trim().isEmpty()
+                ? null
+                : search.trim();
 
         Pageable pageable = PageRequest.of(
                 safePage,
                 safeSize,
-                Sort.by(
-                        Sort.Direction.DESC,
-                        "createdAt"
-                )
-        );
+                Sort.by(Sort.Direction.DESC, "createdAt"));
 
-        Page<SubscriptionPurchaseHistoryDTO> result;
-
-        /*
-         * Use separate repository methods.
-         *
-         * organizationId supplied:
-         * Only that organization's transactions.
-         *
-         * organizationId null:
-         * Global purchase history.
-         */
-        if (organizationId != null) {
-
-            result =
-                    paymentOrderRepository
-                            .getOrganizationSubscriptionPurchaseHistory(
-                                    organizationId,
-                                    status,
-                                    searchValue,
-                                    pageable
-                            );
-
-        } else {
-
-            result =
-                    paymentOrderRepository
-                            .getGlobalSubscriptionPurchaseHistory(
-                                    status,
-                                    searchValue,
-                                    pageable
-                            );
-        }
+        Page<SubscriptionPurchaseHistoryDTO> result =
+                paymentOrderRepository.getSubscriptionPurchaseHistory(
+                        status,
+                        searchValue,
+                        pageable);
 
         PageResponseDTO<SubscriptionPurchaseHistoryDTO> response =
                 new PageResponseDTO<>();
