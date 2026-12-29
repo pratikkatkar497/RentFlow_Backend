@@ -256,11 +256,6 @@ private String buildPhysicalIdentityKey(Property property) {
             property = propertyRepository
                     .findPropertyAccessibleToOwner(
                             propertyId,
-                            organizationId,
-                            user.getId())
-            return propertyRepository
-                    .findByIdAndOrganizationId(
-                            propertyId,
                             organizationId)
                     .orElseThrow(() ->
                             new ResourceNotFoundException(
@@ -289,8 +284,6 @@ private String buildPhysicalIdentityKey(Property property) {
 
         return property;
     }
-    
-    
     
     private void validatePropertySubscriptionAccess(
             Property property,
@@ -968,10 +961,7 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
         validatePropertySubscriptionAccess(
                 property,
                 organization.getId());
-        Property property =
-                getAuthorizedProperty(
-                        id,
-                        currentUser);
+      
 
         // =========================================================
         // 4. DO NOT DELETE PROPERTY WITH TENANT HISTORY
