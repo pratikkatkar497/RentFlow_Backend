@@ -1,3 +1,4 @@
+
 package com.RentFlow.dto.response;
 
 import java.math.BigDecimal;
@@ -11,9 +12,9 @@ public class SubscriptionDashboardResponseDTO {
     private Long organizationId;
     private String organizationName;
 
+    // Original subscription details - preserved for billing history.
     private Long planId;
     private String planName;
-
     private BigDecimal price;
 
     private String status;
@@ -23,6 +24,17 @@ public class SubscriptionDashboardResponseDTO {
     private LocalDate renewalDate;
 
     private Boolean autoRenew;
+
+    // Plan whose limits currently apply.
+    private Long effectivePlanId;
+    private String effectivePlanName;
+
+    private Integer effectiveMaxProperties;
+    private Integer effectiveMaxUnits;
+    private Integer effectiveMaxTenants;
+    private Integer effectiveMaxUsers;
+
+    private Boolean usingFreePlanFallback;
 
     public SubscriptionDashboardResponseDTO() {
     }
@@ -87,16 +99,16 @@ public class SubscriptionDashboardResponseDTO {
         return startDate;
     }
 
-    public void setStartDate(LocalDateTime localDateTime) {
-        this.startDate = localDateTime;
+    public void setStartDate(LocalDateTime startDate) {
+        this.startDate = startDate;
     }
 
     public LocalDateTime getEndDate() {
         return endDate;
     }
 
-    public void setEndDate(LocalDateTime localDateTime) {
-        this.endDate = localDateTime;
+    public void setEndDate(LocalDateTime endDate) {
+        this.endDate = endDate;
     }
 
     public LocalDate getRenewalDate() {
@@ -113,5 +125,61 @@ public class SubscriptionDashboardResponseDTO {
 
     public void setAutoRenew(Boolean autoRenew) {
         this.autoRenew = autoRenew;
+    }
+
+    public Long getEffectivePlanId() {
+        return effectivePlanId;
+    }
+
+    public void setEffectivePlanId(Long effectivePlanId) {
+        this.effectivePlanId = effectivePlanId;
+    }
+
+    public String getEffectivePlanName() {
+        return effectivePlanName;
+    }
+
+    public void setEffectivePlanName(String effectivePlanName) {
+        this.effectivePlanName = effectivePlanName;
+    }
+
+    public Integer getEffectiveMaxProperties() {
+        return effectiveMaxProperties;
+    }
+
+    public void setEffectiveMaxProperties(Integer effectiveMaxProperties) {
+        this.effectiveMaxProperties = effectiveMaxProperties;
+    }
+
+    public Integer getEffectiveMaxUnits() {
+        return effectiveMaxUnits;
+    }
+
+    public void setEffectiveMaxUnits(Integer effectiveMaxUnits) {
+        this.effectiveMaxUnits = effectiveMaxUnits;
+    }
+
+    public Integer getEffectiveMaxTenants() {
+        return effectiveMaxTenants;
+    }
+
+    public void setEffectiveMaxTenants(Integer effectiveMaxTenants) {
+        this.effectiveMaxTenants = effectiveMaxTenants;
+    }
+
+    public Integer getEffectiveMaxUsers() {
+        return effectiveMaxUsers;
+    }
+
+    public void setEffectiveMaxUsers(Integer effectiveMaxUsers) {
+        this.effectiveMaxUsers = effectiveMaxUsers;
+    }
+
+    public Boolean getUsingFreePlanFallback() {
+        return usingFreePlanFallback;
+    }
+
+    public void setUsingFreePlanFallback(Boolean usingFreePlanFallback) {
+        this.usingFreePlanFallback = usingFreePlanFallback;
     }
 }

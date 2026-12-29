@@ -1,12 +1,15 @@
+
 package com.RentFlow.service.Impl;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -38,8 +41,10 @@ import com.RentFlow.repository.PropertyRepository;
 import com.RentFlow.repository.UnitOwnershipRepository;
 import com.RentFlow.repository.UnitRepository;
 import com.RentFlow.repository.UserRepository;
+import com.RentFlow.service.SubscriptionAccessScope;
 import com.RentFlow.service.SubscriptionLimitService;
 import com.RentFlow.service.UnitService;
+import com.RentFlow.service.Impl.SubscriptionAccessScopeService;
 import com.RentFlow.specification.UnitSpecification;
 
 @Service
@@ -58,13 +63,16 @@ public class UnitServiceImpl implements UnitService {
 
     private final SubscriptionLimitService subscriptionLimitService;
 
+    private final SubscriptionAccessScopeService subscriptionAccessScopeService;
+
     public UnitServiceImpl(
             UnitRepository unitRepository,
             PropertyRepository propertyRepository,
             UserRepository userRepository,
             PropertyAccessRepository propertyAccessRepository,
             UnitOwnershipRepository unitOwnershipRepository,
-            SubscriptionLimitService subscriptionLimitService) {
+            SubscriptionLimitService subscriptionLimitService,
+            SubscriptionAccessScopeService subscriptionAccessScopeService) {
 
         this.unitRepository = unitRepository;
         this.propertyRepository = propertyRepository;
@@ -72,6 +80,7 @@ public class UnitServiceImpl implements UnitService {
         this.propertyAccessRepository = propertyAccessRepository;
         this.unitOwnershipRepository = unitOwnershipRepository;
         this.subscriptionLimitService = subscriptionLimitService;
+        this.subscriptionAccessScopeService = subscriptionAccessScopeService;
     }
 
     // =========================================================
@@ -197,9 +206,7 @@ public class UnitServiceImpl implements UnitService {
     // GET UNITS BY PROPERTY
     // =========================================================
 
-
     @Override
-    @Transactional(readOnly = true)
     public List<UnitResponseDTO> getUnitsByProperty(
             Long propertyId) {
 
@@ -214,42 +221,84 @@ public class UnitServiceImpl implements UnitService {
                                 new ResourceNotFoundException(
                                         "Property not found"));
 
-        // The actual property owner can see all units.
+        /*
+         * Determine which units the user can normally access.
+         */
+        List<Unit> accessibleUnits;
+
+        // The actual property owner can normally see all units.
         if (isPropertyOwner(property, currentUser)) {
 
-            return unitRepository.findByProperty(property)
-                    .stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
-        }
+            accessibleUnits =
+                    unitRepository.findByProperty(property);
 
-        // A user with active unit ownership can see their own units.
-        List<Unit> userOwnedUnits =
-                unitRepository.findOwnedUnitsByPropertyAndUser(
-                        propertyId,
-                        currentUser.getId(),
-                        UnitOwnershipStatus.ACTIVE);
+        } else {
 
-        if (!userOwnedUnits.isEmpty()) {
-            return userOwnedUnits.stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
-        }
-
-        // Property access alone must not expose every unit.
-        if (hasPropertyAccess(property, currentUser, organization)) {
-
-            return unitRepository
-                    .findByPropertyAndOwningOrganization(
+            // A user with active unit ownership can see their own units.
+            List<Unit> userOwnedUnits =
+                    unitRepository.findOwnedUnitsByPropertyAndUser(
                             propertyId,
-                            organization.getId(),
-                            UnitOwnershipStatus.ACTIVE)
-                    .stream()
-                    .map(this::mapToResponse)
-                    .collect(Collectors.toList());
+                            currentUser.getId(),
+                            UnitOwnershipStatus.ACTIVE);
+
+            if (!userOwnedUnits.isEmpty()) {
+
+                accessibleUnits = userOwnedUnits;
+
+            } else if (hasPropertyAccess(
+                    property,
+                    currentUser,
+                    organization)) {
+
+                /*
+                 * Property access alone must not expose every unit.
+                 * Only units assigned to this organization are returned.
+                 */
+                accessibleUnits =
+                        unitRepository.findByPropertyAndOwningOrganization(
+                                propertyId,
+                                organization.getId(),
+                                UnitOwnershipStatus.ACTIVE);
+
+            } else {
+
+                throw new ResourceNotFoundException(
+                        "Property not found");
+            }
         }
 
-        throw new ResourceNotFoundException("Property not found");
+        /*
+         * Apply effective subscription access.
+         *
+         * Expired paid subscriptions can access only the
+         * selected property and permitted unit.
+         */
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organization.getId());
+
+        if (scope.isRestricted()) {
+
+            if (!scope.allowsProperty(propertyId)) {
+
+                throw new ResourceNotFoundException(
+                        "Property not found");
+            }
+
+            accessibleUnits =
+                    accessibleUnits.stream()
+                            .filter(unit ->
+                                    scope.allowsUnit(unit.getId()))
+                            .filter(unit ->
+                                    unit.getProperty() != null
+                                    && scope.allowsProperty(
+                                            unit.getProperty().getId()))
+                            .collect(Collectors.toList());
+        }
+
+        return accessibleUnits.stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
     }
 
     // =========================================================
@@ -257,7 +306,6 @@ public class UnitServiceImpl implements UnitService {
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
     public UnitResponseDTO getUnitById(
             Long unitId) {
 
@@ -265,8 +313,7 @@ public class UnitServiceImpl implements UnitService {
                 getCurrentUser();
 
         Organization organization =
-                getActiveOrganization(
-                        currentUser);
+                getActiveOrganization(currentUser);
 
         Unit unit =
                 unitRepository.findById(unitId)
@@ -274,10 +321,21 @@ public class UnitServiceImpl implements UnitService {
                                 new ResourceNotFoundException(
                                         "Unit not found"));
 
+        /*
+         * First check the existing ownership/property permissions.
+         */
         verifyUnitReadAccess(
                 unit,
                 currentUser,
                 organization);
+
+        /*
+         * Then check the subscription access scope.
+         * This blocks direct API access to hidden units.
+         */
+        validateUnitSubscriptionAccess(
+                unit,
+                organization.getId());
 
         return mapToResponse(unit);
     }
@@ -287,7 +345,6 @@ public class UnitServiceImpl implements UnitService {
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
     public Page<UnitResponseDTO> filterUnits(
             UnitFilterRequestDTO request,
             Pageable pageable) {
@@ -296,29 +353,127 @@ public class UnitServiceImpl implements UnitService {
                 getCurrentUser();
 
         Organization organization =
-                getActiveOrganization(
-                        currentUser);
+                getActiveOrganization(currentUser);
 
         boolean owner =
                 isOwner(currentUser);
 
+        /*
+         * Build the existing unit filter specification.
+         */
+        var specification =
+                UnitSpecification.filterUnits(
+                        organization.getId(),
+                        currentUser.getId(),
+                        owner,
+                        request.getSearch(),
+                        request.getPropertyId(),
+                        request.getStatus(),
+                        request.getMinMonthlyRent(),
+                        request.getMaxMonthlyRent(),
+                        request.getMinArea(),
+                        request.getMaxArea(),
+                        request.getBedrooms(),
+                        request.getFloorNumber(),
+                        request.getParkingAvailable(),
+                        request.getBalconyAvailable());
+
+        /*
+         * Resolve the effective subscription scope.
+         */
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organization.getId());
+
+        if (scope.isRestricted()) {
+
+            /*
+             * No permitted unit is available.
+             */
+            if (scope.getUnitId() == null) {
+
+                return new PageImpl<>(
+                        Collections.emptyList(),
+                        pageable,
+                        0);
+            }
+
+            /*
+             * Fetch matching units before pagination.
+             *
+             * This ensures that pagination does not accidentally
+             * hide the one permitted unit.
+             */
+            List<Unit> matchingUnits =
+                    unitRepository.findAll(specification);
+
+            List<Unit> accessibleUnits =
+                    matchingUnits.stream()
+                            .filter(unit ->
+                                    scope.allowsUnit(unit.getId()))
+                            .filter(unit ->
+                                    unit.getProperty() != null
+                                    && scope.allowsProperty(
+                                            unit.getProperty().getId()))
+                            .collect(Collectors.toList());
+
+            long total =
+                    accessibleUnits.size();
+
+            /*
+             * Handle unpaged requests.
+             */
+            if (pageable.isUnpaged()) {
+
+                List<UnitResponseDTO> content =
+                        accessibleUnits.stream()
+                                .map(this::mapToResponse)
+                                .collect(Collectors.toList());
+
+                return new PageImpl<>(content);
+            }
+
+            /*
+             * Apply pagination after subscription filtering.
+             */
+            long offset =
+                    pageable.getOffset();
+
+            if (offset >= total) {
+
+                return new PageImpl<>(
+                        Collections.emptyList(),
+                        pageable,
+                        total);
+            }
+
+            int start =
+                    (int) offset;
+
+            int end =
+                    (int) Math.min(
+                            offset + pageable.getPageSize(),
+                            total);
+
+            List<UnitResponseDTO> content =
+                    accessibleUnits.subList(start, end)
+                            .stream()
+                            .map(this::mapToResponse)
+                            .collect(Collectors.toList());
+
+            return new PageImpl<>(
+                    content,
+                    pageable,
+                    total);
+        }
+
+        /*
+         * Normal subscription:
+         * preserve the existing database pagination behavior.
+         */
         Page<Unit> units =
                 unitRepository.findAll(
-                        UnitSpecification.filterUnits(
-                                organization.getId(),
-                                currentUser.getId(),
-                                owner,
-                                request.getSearch(),
-                                request.getPropertyId(),
-                                request.getStatus(),
-                                request.getMinMonthlyRent(),
-                                request.getMaxMonthlyRent(),
-                                request.getMinArea(),
-                                request.getMaxArea(),
-                                request.getBedrooms(),
-                                request.getFloorNumber(),
-                                request.getParkingAvailable(),
-                                request.getBalconyAvailable()),
+                        specification,
                         pageable);
 
         return units.map(
@@ -338,8 +493,6 @@ public class UnitServiceImpl implements UnitService {
                 getCurrentUser();
 
         /*
-         * IMPORTANT:
-         *
          * Unit ownership does NOT grant permission to modify
          * unit master data.
          *
@@ -348,8 +501,8 @@ public class UnitServiceImpl implements UnitService {
          */
         requireOwner(currentUser);
 
-        getActiveOrganization(
-                currentUser);
+        Organization organization =
+                getActiveOrganization(currentUser);
 
         Unit unit =
                 unitRepository
@@ -367,6 +520,14 @@ public class UnitServiceImpl implements UnitService {
         verifyPropertyOwnership(
                 property,
                 currentUser);
+
+        /*
+         * Prevent updates to units outside the effective
+         * subscription access scope.
+         */
+        validateUnitSubscriptionAccess(
+                unit,
+                organization.getId());
 
         String normalizedUnitNumber =
                 normalizeUnitNumber(
@@ -439,6 +600,30 @@ public class UnitServiceImpl implements UnitService {
 
             throw new DuplicateResourceException(
                     "Unit number already exists for this property");
+        }
+    }
+
+    // =========================================================
+    // VALIDATE SUBSCRIPTION UNIT ACCESS
+    // =========================================================
+
+    private void validateUnitSubscriptionAccess(
+            Unit unit,
+            Long organizationId) {
+
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organizationId);
+
+        if (scope.isRestricted()
+                && (unit == null
+                        || unit.getProperty() == null
+                        || !scope.allowsUnit(unit.getId())
+                        || !scope.allowsProperty(
+                                unit.getProperty().getId()))) {
+
+            throw new ResourceNotFoundException(
+                    "Unit not found");
         }
     }
 
@@ -543,60 +728,58 @@ public class UnitServiceImpl implements UnitService {
     // GET OWNED PROPERTY
     // =========================================================
 
+    /**
+     * Returns a property when the current owner is authorized
+     * to register a unit in it.
+     *
+     * Authorization rules:
+     * 1. The original property owner can create units.
+     * 2. Another organization owner can create units only when
+     *    approved property access is active for that user and
+     *    organization.
+     * 3. Property access does not grant ownership of existing
+     *    units belonging to another organization.
+     */
+    private Property getPropertyForUnitCreation(
+            Long propertyId,
+            User currentUser,
+            Organization organization) {
 
-/**
- * Returns a property when the current owner is authorized
- * to register a unit in it.
- *
- * Authorization rules:
- * 1. The original property owner can create units.
- * 2. Another organization owner can create units only when
- *    approved property access is active for that user and
- *    organization.
- * 3. Property access does not grant ownership of existing
- *    units belonging to another organization.
- */
-private Property getPropertyForUnitCreation(
-        Long propertyId,
-        User currentUser,
-        Organization organization) {
+        Property property =
+                propertyRepository.findById(propertyId)
+                        .orElseThrow(() ->
+                                new ResourceNotFoundException(
+                                        "Property not found"));
 
-    Property property =
-            propertyRepository.findById(propertyId)
-                    .orElseThrow(() ->
-                            new ResourceNotFoundException(
-                                    "Property not found"));
+        boolean originalPropertyOwner =
+                property.getOwner() != null
+                && currentUser != null
+                && property.getOwner().getId() != null
+                && property.getOwner().getId()
+                        .equals(currentUser.getId())
+                && property.getOrganization() != null
+                && organization != null
+                && property.getOrganization().getId() != null
+                && property.getOrganization().getId()
+                        .equals(organization.getId());
 
-    boolean originalPropertyOwner =
-            property.getOwner() != null
-            && currentUser != null
-            && property.getOwner().getId() != null
-            && property.getOwner().getId()
-                    .equals(currentUser.getId())
-            && property.getOrganization() != null
-            && organization != null
-            && property.getOrganization().getId() != null
-            && property.getOrganization().getId()
-                    .equals(organization.getId());
+        if (originalPropertyOwner) {
+            return property;
+        }
 
-    if (originalPropertyOwner) {
-        return property;
+        // Cross-organization access must have been approved first.
+        if (hasPropertyAccess(
+                property,
+                currentUser,
+                organization)) {
+
+            return property;
+        }
+
+        // Do not reveal inaccessible property records.
+        throw new ResourceNotFoundException(
+                "Property not found");
     }
-
-    // Cross-organization access must have been approved first.
-    if (hasPropertyAccess(
-            property,
-            currentUser,
-            organization)) {
-
-        return property;
-    }
-
-    // Do not reveal inaccessible property records.
-    throw new ResourceNotFoundException(
-            "Property not found");
-}
-
 
     // =========================================================
     // VERIFY PROPERTY OWNERSHIP
@@ -660,6 +843,7 @@ private Property getPropertyForUnitCreation(
         if (property == null
                 || currentUser == null
                 || organization == null) {
+
             return false;
         }
 
@@ -685,10 +869,13 @@ private Property getPropertyForUnitCreation(
             Organization organization) {
 
         if (unit == null || unit.getProperty() == null) {
-            throw new ResourceNotFoundException("Unit not found");
+
+            throw new ResourceNotFoundException(
+                    "Unit not found");
         }
 
-        Property property = unit.getProperty();
+        Property property =
+                unit.getProperty();
 
         // The property owner can view every unit in their property.
         if (isPropertyOwner(property, currentUser)) {
@@ -706,19 +893,26 @@ private Property getPropertyForUnitCreation(
             return;
         }
 
-        // Property access alone is not enough.
-        // The unit must also be assigned to the user's organization.
+        /*
+         * Property access alone is not enough.
+         * The unit must also be assigned to the user's organization.
+         */
         if (organization != null
-                && hasPropertyAccess(property, currentUser, organization)
+                && hasPropertyAccess(
+                        property,
+                        currentUser,
+                        organization)
                 && unitOwnershipRepository
                         .existsByUnitAndOrganizationAndStatus(
                                 unit,
                                 organization,
                                 UnitOwnershipStatus.ACTIVE)) {
+
             return;
         }
 
-        throw new ResourceNotFoundException("Unit not found");
+        throw new ResourceNotFoundException(
+                "Unit not found");
     }
 
     // =========================================================

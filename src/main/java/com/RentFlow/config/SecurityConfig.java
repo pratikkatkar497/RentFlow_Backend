@@ -216,6 +216,10 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
             .antMatchers("/api/leases/**")
             .hasAnyRole("OWNER", "MANAGER")
 
+         // Owner UPI settings
+            .antMatchers("/api/owner/payment-settings/upi/**")
+            .hasRole("OWNER")
+            
             // -------------------------------------------------
             // Payment access
             // -------------------------------------------------

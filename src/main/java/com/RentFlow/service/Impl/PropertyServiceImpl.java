@@ -1,5 +1,6 @@
 package com.RentFlow.service.Impl;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -7,6 +8,7 @@ import java.util.stream.Collectors;
 
 import org.modelmapper.ModelMapper;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -34,6 +36,7 @@ import com.RentFlow.repository.UnitRepository;
 import com.RentFlow.repository.UserRepository;
 import com.RentFlow.repository.projection.PropertyUnitSummaryProjection;
 import com.RentFlow.service.PropertyService;
+import com.RentFlow.service.SubscriptionAccessScope;
 import com.RentFlow.service.SubscriptionLimitService;
 import com.RentFlow.specification.PropertySpecification;
 import com.RentFlow.util.PropertyAddressNormalizer;
@@ -49,6 +52,7 @@ public class PropertyServiceImpl
     private final ModelMapper modelMapper;
     private final TenantRepository tenantRepository;
     private final UnitRepository unitRepository;
+    private final SubscriptionAccessScopeService subscriptionAccessScopeService;
 
     public PropertyServiceImpl(
             PropertyRepository propertyRepository,
@@ -57,28 +61,17 @@ public class PropertyServiceImpl
             UnitRepository unitRepository,
             UserRepository userRepository,
             SubscriptionLimitService subscriptionLimitService,
+            SubscriptionAccessScopeService subscriptionAccessScopeService,
             ModelMapper modelMapper) {
 
-        this.propertyRepository =
-                propertyRepository;
-
-        this.propertyAccessRepository =
-                propertyAccessRepository;
-
-        this.tenantRepository =
-                tenantRepository;
-
-        this.unitRepository =
-                unitRepository;
-
-        this.userRepository =
-                userRepository;
-
-        this.subscriptionLimitService =
-                subscriptionLimitService;
-
-        this.modelMapper =
-                modelMapper;
+        this.propertyRepository = propertyRepository;
+        this.propertyAccessRepository = propertyAccessRepository;
+        this.tenantRepository = tenantRepository;
+        this.unitRepository = unitRepository;
+        this.userRepository = userRepository;
+        this.subscriptionLimitService = subscriptionLimitService;
+        this.subscriptionAccessScopeService = subscriptionAccessScopeService;
+        this.modelMapper = modelMapper;
     }
 
     // =========================================================
@@ -245,7 +238,6 @@ private String buildPhysicalIdentityKey(Property property) {
     // =========================================================
     // AUTHORIZE PROPERTY
     // =========================================================
-
     private Property getAuthorizedProperty(
             Long propertyId,
             User user) {
@@ -253,35 +245,26 @@ private String buildPhysicalIdentityKey(Property property) {
         Organization organization =
                 getCurrentOrganization(user);
 
-        Long organizationId =
-                organization.getId();
+        Long organizationId = organization.getId();
 
-        RoleType role =
-                getRole(user);
+        RoleType role = getRole(user);
 
-        // -----------------------------------------------------
-        // OWNER
-        // -----------------------------------------------------
+        Property property;
 
         if (role == RoleType.OWNER) {
 
-        	return propertyRepository
-        	        .findPropertyAccessibleToOwner(
-        	                propertyId,
-        	                organizationId,
-        	                user.getId())
+            property = propertyRepository
+                    .findPropertyAccessibleToOwner(
+                            propertyId,
+                            organizationId,
+                            user.getId())
                     .orElseThrow(() ->
                             new ResourceNotFoundException(
                                     "Property not found"));
-        }
 
-        // -----------------------------------------------------
-        // MANAGER
-        // -----------------------------------------------------
+        } else if (role == RoleType.MANAGER) {
 
-        if (role == RoleType.MANAGER) {
-
-            return propertyRepository
+            property = propertyRepository
                     .findAccessibleProperty(
                             propertyId,
                             organizationId,
@@ -289,10 +272,36 @@ private String buildPhysicalIdentityKey(Property property) {
                     .orElseThrow(() ->
                             new ResourceNotFoundException(
                                     "Property not found"));
+
+        } else {
+
+            throw new AccessDeniedException(
+                    "You do not have permission to access properties");
         }
 
-        throw new AccessDeniedException(
-                "You do not have permission to access properties");
+        validatePropertySubscriptionAccess(
+                property,
+                organizationId);
+
+        return property;
+    }
+    
+    
+    
+    private void validatePropertySubscriptionAccess(
+            Property property,
+            Long organizationId) {
+
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organizationId);
+
+        if (scope.isRestricted()
+                && !scope.allowsProperty(property.getId())) {
+
+            throw new ResourceNotFoundException(
+                    "Property not found");
+        }
     }
 
     // =========================================================
@@ -598,7 +607,7 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public PropertyResponseDTO getPropertyById(
             Long id) {
 
@@ -619,7 +628,7 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public Page<PropertyResponseDTO> getMyProperties(
             Pageable pageable) {
 
@@ -660,11 +669,69 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
             throw new AccessDeniedException(
                     "You do not have permission to access properties");
         }
+        
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organizationId);
+
+        if (scope.isRestricted()) {
+
+            properties = getRestrictedPropertyPage(
+                    currentUser,
+                    pageable,
+                    scope);
+        }
 
         return convertPageWithSummary(
                 properties);
     }
 
+    
+    
+    
+    
+    private Page<Property> getRestrictedPropertyPage(
+            User currentUser,
+            Pageable pageable,
+            SubscriptionAccessScope scope) {
+
+        if (!scope.hasAccessibleResources()
+                && scope.getPropertyId() == null) {
+
+            return new PageImpl<>(
+                    Collections.emptyList(),
+                    pageable,
+                    0);
+        }
+
+        if (scope.getPropertyId() == null) {
+
+            return new PageImpl<>(
+                    Collections.emptyList(),
+                    pageable,
+                    0);
+        }
+
+        // Only the first page can contain the one permitted property.
+        if (pageable.getOffset() > 0) {
+
+            return new PageImpl<>(
+                    Collections.emptyList(),
+                    pageable,
+                    1);
+        }
+
+        Property property = getAuthorizedProperty(
+                scope.getPropertyId(),
+                currentUser);
+
+        return new PageImpl<>(
+                Collections.singletonList(property),
+                pageable,
+                1);
+    }
+    
+    
     // =========================================================
     // UPDATE
     // =========================================================
@@ -882,6 +949,8 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
 
         Organization organization =
                 getCurrentOrganization(currentUser);
+        
+        
 
         Property property =
                 propertyRepository
@@ -892,7 +961,9 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
                                 new AccessDeniedException(
                                         "Only the original owning organization "
                                         + "can delete this property"));
-
+        validatePropertySubscriptionAccess(
+                property,
+                organization.getId());
         // =========================================================
         // 4. DO NOT DELETE PROPERTY WITH TENANT HISTORY
         //
@@ -963,7 +1034,7 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
     // =========================================================
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public Page<PropertyResponseDTO> filterProperties(
             PropertyFilterRequestDTO request,
             Pageable pageable) {
@@ -1005,7 +1076,17 @@ property.setPhysicalIdentityKey(physicalIdentityKey);
                                 request.getPropertyType(),
                                 request.getStatus()),
                         pageable);
+        SubscriptionAccessScope scope =
+                subscriptionAccessScopeService.getAccessScope(
+                        organization.getId());
 
+        if (scope.isRestricted()) {
+
+            properties = getRestrictedPropertyPage(
+                    currentUser,
+                    pageable,
+                    scope);
+        }
         return convertPageWithSummary(
                 properties);
     }

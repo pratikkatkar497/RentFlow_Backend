@@ -315,37 +315,91 @@ public class SubscriptionServiceImpl implements SubscriptionService {
     // SUBSCRIPTION DASHBOARD
     // ---------------------------------------------------------
 
-    @Override
-    @Transactional(readOnly = true)
-    public SubscriptionDashboardResponseDTO getSubscriptionDashboard(
-            Long organizationId) {
 
-        Subscription subscription = subscriptionRepository
-                .findByOrganizationId(organizationId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Subscription not found for organization id: "
-                                        + organizationId));
+@Override
+@Transactional(readOnly = true)
+public SubscriptionDashboardResponseDTO getSubscriptionDashboard(
+        Long organizationId) {
 
-        SubscriptionDashboardResponseDTO response =
-                new SubscriptionDashboardResponseDTO();
+    Subscription subscription = subscriptionRepository
+            .findByOrganizationId(organizationId)
+            .orElseThrow(() ->
+                    new ResourceNotFoundException(
+                            "Subscription not found for organization id: "
+                                    + organizationId));
 
-        response.setSubscriptionId(subscription.getId());
-        response.setOrganizationId(
-                subscription.getOrganization().getId());
-        response.setOrganizationName(
-                subscription.getOrganization().getName());
-        response.setPlanId(subscription.getPlan().getId());
-        response.setPlanName(subscription.getPlan().getName());
-        response.setPrice(subscription.getPrice());
-        response.setStatus(subscription.getStatus().name());
-        response.setStartDate(subscription.getStartDate());
-        response.setEndDate(subscription.getEndDate());
-        response.setRenewalDate(subscription.getRenewalDate());
-        response.setAutoRenew(subscription.getAutoRenew());
+    SubscriptionPlan originalPlan = subscription.getPlan();
 
-        return response;
+    if (originalPlan == null) {
+        throw new BadRequestException(
+                "No subscription plan is configured");
     }
+
+    LocalDateTime now = LocalDateTime.now();
+
+    boolean expired =
+            subscription.getStatus() == SubscriptionStatus.EXPIRED
+            || (subscription.getStatus() == SubscriptionStatus.ACTIVE
+                && subscription.getEndDate() != null
+                && !subscription.getEndDate().isAfter(now));
+
+    boolean freePlan = isFreePlan(originalPlan);
+
+    boolean usingFreeFallback = expired && !freePlan;
+
+    SubscriptionPlan effectivePlan = originalPlan;
+
+    if (usingFreeFallback) {
+        effectivePlan = subscriptionPlanRepository
+                .findByName("FREE")
+                .filter(plan -> Boolean.TRUE.equals(plan.getActive()))
+                .orElseThrow(() ->
+                        new BadRequestException(
+                                "FREE subscription plan is not configured or active"));
+    }
+
+    SubscriptionDashboardResponseDTO response =
+            new SubscriptionDashboardResponseDTO();
+
+    // Original subscription details.
+    response.setSubscriptionId(subscription.getId());
+    response.setOrganizationId(
+            subscription.getOrganization().getId());
+    response.setOrganizationName(
+            subscription.getOrganization().getName());
+
+    response.setPlanId(originalPlan.getId());
+    response.setPlanName(originalPlan.getName());
+    response.setPrice(subscription.getPrice());
+
+    response.setStatus(
+            expired
+                    ? SubscriptionStatus.EXPIRED.name()
+                    : subscription.getStatus().name());
+
+    response.setStartDate(subscription.getStartDate());
+    response.setEndDate(subscription.getEndDate());
+    response.setRenewalDate(subscription.getRenewalDate());
+    response.setAutoRenew(subscription.getAutoRenew());
+
+    // Effective plan details.
+    response.setEffectivePlanId(effectivePlan.getId());
+    response.setEffectivePlanName(effectivePlan.getName());
+
+    response.setEffectiveMaxProperties(
+            effectivePlan.getMaxProperties());
+    response.setEffectiveMaxUnits(
+            effectivePlan.getMaxUnits());
+    response.setEffectiveMaxTenants(
+            effectivePlan.getMaxTenants());
+    response.setEffectiveMaxUsers(
+            effectivePlan.getMaxUsers());
+
+    response.setUsingFreePlanFallback(usingFreeFallback);
+
+    return response;
+}
+
 
     // ---------------------------------------------------------
     // RAZORPAY ORDER CREATION

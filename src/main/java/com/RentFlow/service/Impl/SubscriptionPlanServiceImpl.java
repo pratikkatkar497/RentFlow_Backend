@@ -74,14 +74,12 @@ public class SubscriptionPlanServiceImpl
     @Override
     @Transactional(readOnly = true)
     public SubscriptionPlanResponseDTO getPlanById(Long id) {
-
         return mapToResponse(findPlanOrThrow(id));
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<SubscriptionPlanResponseDTO> getAllActivePlans() {
-
         return subscriptionPlanRepository.findByActiveTrue()
                 .stream()
                 .map(this::mapToResponse)
@@ -91,7 +89,6 @@ public class SubscriptionPlanServiceImpl
     @Override
     @Transactional(readOnly = true)
     public List<SubscriptionPlanResponseDTO> getAllPlans() {
-
         return subscriptionPlanRepository.findAll()
                 .stream()
                 .map(this::mapToResponse)
@@ -105,12 +102,27 @@ public class SubscriptionPlanServiceImpl
 
         SubscriptionPlan plan = findPlanOrThrow(id);
 
+        /*
+         * FREE plan:
+         * Only resource limits can be updated.
+         * Name, price, billing cycle and active status remain protected.
+         */
         if (isFreePlan(plan)) {
-            throw new BadRequestException(
-                    "The FREE plan's name, price, billing cycle, and limits "
-                            + "cannot be changed.");
+
+            validateFreePlanLimits(request);
+
+            plan.setMaxProperties(request.getMaxProperties());
+            plan.setMaxUnits(request.getMaxUnits());
+            plan.setMaxTenants(request.getMaxTenants());
+            plan.setMaxUsers(request.getMaxUsers());
+
+            return mapToResponse(
+                    subscriptionPlanRepository.save(plan));
         }
 
+        /*
+         * Paid plans retain their existing update behavior.
+         */
         String requestedName = request.getName() == null
                 ? ""
                 : request.getName().trim();
@@ -122,6 +134,7 @@ public class SubscriptionPlanServiceImpl
 
         if (!Objects.equals(plan.getName(), requestedName)
                 && subscriptionPlanRepository.existsByName(requestedName)) {
+
             throw new BadRequestException(
                     "Subscription plan name already exists.");
         }
@@ -134,7 +147,36 @@ public class SubscriptionPlanServiceImpl
         plan.setMaxUnits(request.getMaxUnits());
         plan.setMaxUsers(request.getMaxUsers());
 
-        return mapToResponse(subscriptionPlanRepository.save(plan));
+        return mapToResponse(
+                subscriptionPlanRepository.save(plan));
+    }
+
+    private void validateFreePlanLimits(
+            SubscriptionPlanRequestDTO request) {
+
+        if (request.getMaxProperties() == null
+                || request.getMaxProperties() < 1) {
+            throw new BadRequestException(
+                    "Maximum properties must be at least 1.");
+        }
+
+        if (request.getMaxUnits() == null
+                || request.getMaxUnits() < 1) {
+            throw new BadRequestException(
+                    "Maximum units must be at least 1.");
+        }
+
+        if (request.getMaxTenants() == null
+                || request.getMaxTenants() < 1) {
+            throw new BadRequestException(
+                    "Maximum tenants must be at least 1.");
+        }
+
+        if (request.getMaxUsers() == null
+                || request.getMaxUsers() < 1) {
+            throw new BadRequestException(
+                    "Maximum staff users must be at least 1.");
+        }
     }
 
     @Override
@@ -156,54 +198,54 @@ public class SubscriptionPlanServiceImpl
         subscriptionPlanRepository.save(plan);
     }
 
+    @Override
+    @Transactional
+    public void reactivatePlan(Long id) {
 
-@Override
-@Transactional
-public void reactivatePlan(Long id) {
-    SubscriptionPlan plan = findPlanOrThrow(id);
+        SubscriptionPlan plan = findPlanOrThrow(id);
 
-    if (isFreePlan(plan)) {
-        throw new BadRequestException(
-                "The FREE plan cannot be reactivated.");
+        if (isFreePlan(plan)) {
+            throw new BadRequestException(
+                    "The FREE plan cannot be reactivated.");
+        }
+
+        if (Boolean.TRUE.equals(plan.getActive())) {
+            throw new BadRequestException(
+                    "Subscription plan is already active.");
+        }
+
+        plan.setActive(true);
+        subscriptionPlanRepository.save(plan);
     }
 
-    if (Boolean.TRUE.equals(plan.getActive())) {
-        throw new BadRequestException(
-                "Subscription plan is already active.");
+    @Override
+    @Transactional
+    public void deletePlan(Long id) {
+
+        SubscriptionPlan plan = findPlanOrThrow(id);
+
+        if (isFreePlan(plan)) {
+            throw new BadRequestException(
+                    "The FREE plan cannot be deleted.");
+        }
+
+        if (Boolean.TRUE.equals(plan.getActive())) {
+            throw new BadRequestException(
+                    "Deactivate the plan before deleting it.");
+        }
+
+        if (subscriptionRepository.existsByPlan_Id(id)) {
+            throw new BadRequestException(
+                    "Cannot delete a plan that has subscriptions.");
+        }
+
+        if (paymentOrderRepository.existsByPlan_Id(id)) {
+            throw new BadRequestException(
+                    "Cannot delete a plan referenced by payment orders.");
+        }
+
+        subscriptionPlanRepository.delete(plan);
     }
-
-    plan.setActive(true);
-    subscriptionPlanRepository.save(plan);
-}
-
-@Override
-@Transactional
-public void deletePlan(Long id) {
-    SubscriptionPlan plan = findPlanOrThrow(id);
-
-    if (isFreePlan(plan)) {
-        throw new BadRequestException(
-                "The FREE plan cannot be deleted.");
-    }
-
-    if (Boolean.TRUE.equals(plan.getActive())) {
-        throw new BadRequestException(
-                "Deactivate the plan before deleting it.");
-    }
-
-    if (subscriptionRepository.existsByPlan_Id(id)) {
-        throw new BadRequestException(
-                "Cannot delete a plan that has subscriptions.");
-    }
-
-    if (paymentOrderRepository.existsByPlan_Id(id)) {
-        throw new BadRequestException(
-                "Cannot delete a plan referenced by payment orders.");
-    }
-
-    subscriptionPlanRepository.delete(plan);
-}
-
 
     private SubscriptionPlan findPlanOrThrow(Long id) {
 

@@ -1,11 +1,20 @@
 package com.RentFlow.service;
 
+import java.util.List;
+
 import com.RentFlow.dto.request.CreatePaymentRequestDTO;
 import com.RentFlow.dto.request.GeneratePaymentRequestDTO;
 import com.RentFlow.dto.request.MarkPaymentPaidRequestDTO;
+import com.RentFlow.dto.request.RejectUpiPaymentRequestDTO;
+import com.RentFlow.dto.request.SubmitUpiUtrRequestDTO;
 import com.RentFlow.dto.request.UpdatePaymentRequestDTO;
+import com.RentFlow.dto.request.VerifyUpiPaymentRequestDTO;
+import com.RentFlow.dto.response.OwnerUpiVerificationResponseDTO;
 import com.RentFlow.dto.response.PageResponseDTO;
 import com.RentFlow.dto.response.PaymentResponseDTO;
+import com.RentFlow.dto.response.UpiPaymentRequestResponseDTO;
+import com.RentFlow.dto.response.UpiUtrHistoryResponseDTO;
+import com.RentFlow.dto.response.UpiUtrSubmissionResponseDTO;
 import com.RentFlow.enums.PaymentStatus;
 
 public interface PaymentService {
@@ -108,5 +117,28 @@ public interface PaymentService {
     );
     PaymentResponseDTO generateSecurityDepositPayment(
             GeneratePaymentRequestDTO request);
+    
+    UpiPaymentRequestResponseDTO generateUpiPaymentRequest(
+            Long paymentId);
+ // TENANT - Get complete UPI UTR submission history
+    List<UpiUtrHistoryResponseDTO> getMyUpiUtrHistory(
+            Long paymentId);
+ // TENANT - Submit actual UPI UTR
+    UpiUtrSubmissionResponseDTO submitUpiUtr(
+            Long paymentId,
+            SubmitUpiUtrRequestDTO request);
+    
+ // OWNER - Get submitted UPI payments awaiting verification
+    List<OwnerUpiVerificationResponseDTO> getPendingUpiVerifications();
+
+    // OWNER - Confirm UPI payment receipt
+    PaymentResponseDTO verifyUpiPayment(
+            Long paymentId,
+            VerifyUpiPaymentRequestDTO request);
+    
+    void rejectUpiPayment(
+            Long paymentId,
+            RejectUpiPaymentRequestDTO request
+    );
 	
 }
